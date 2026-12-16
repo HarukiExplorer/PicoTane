@@ -89,7 +89,10 @@ export async function localLibrary(folder: string, engine: BuildRequest['engine'
     throw new Error('An isolated bare repository is required')
   if (!(await text(['for-each-ref', '--format=%(refname)', 'refs/heads/main']))) {
     const url = existsSync(join(base, '.git')) ? base : 'https://github.com/' + gamesRepo + '.git'
-    await raw(['fetch', '--no-tags', url, 'refs/heads/main:refs/heads/main'])
+    // actions/checkout and local --depth clones may contain only the tip. Git can
+    // otherwise exit successfully while rejecting the ref and leaving main unborn.
+    await raw(['fetch', '--no-tags', '--update-shallow', url, 'refs/heads/main:refs/heads/main'])
+    await ref('main')
   }
   const contents = (id: string, sha: string, file: string) => {
     if (!shaPattern.test(sha) || !gameIdPattern.test(id)) throw new Error('Invalid game identifier')
