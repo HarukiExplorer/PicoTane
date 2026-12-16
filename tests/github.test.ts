@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { githubLibrary, type GitRequest } from '../server/github'
+import { githubLibrary, startGameRun, type GitRequest } from '../server/github'
 import { type BuildRequest, type RecordData } from '../server/contract'
 import { branchFor, gamesRepo, gamesRepoId, randomId } from '../shared/model'
 import { enableReviewedMerge, publishBranch, type WriteApi } from '../scripts/pull-request'
-import { readFile } from 'node:fs/promises'
+
+// A one-pixel WebP, with its full first chunk.
+const cover = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64')
 
 const task: BuildRequest = {
   id: randomId(),
@@ -67,6 +69,17 @@ describe('GitHub bridge', () => {
     expect(api).toHaveBeenCalledWith('actions/workflows/generate.yml/dispatches', {
       ref: 'main',
       inputs: { task: task.task, request: JSON.stringify(task) },
+    })
+  })
+  it('uses the production dispatch contract in check-only mode and never spends AI credits', async () => {
+    const api = vi.fn().mockResolvedValue({ workflow_run_id: 88 })
+    await expect(startGameRun(api, { ...task, engine: 'ai' }, true)).rejects.toThrow()
+    await expect(startGameRun(api, { ...task, base: head }, true)).rejects.toThrow()
+    expect(api).not.toHaveBeenCalled()
+    await expect(startGameRun(api, task, true)).resolves.toBe('88')
+    expect(api).toHaveBeenCalledWith('actions/workflows/generate.yml/dispatches', {
+      ref: 'main',
+      inputs: { task: task.task, request: JSON.stringify(task), check_only: true },
     })
   })
   it('does not treat an unrelated or stale run as success', async () => {
@@ -150,9 +163,6 @@ describe('GitHub bridge', () => {
 
 describe('PR creation', () => {
   it('writes exactly one game on a new branch and includes a pinned playtest URL', async () => {
-    const cover = await readFile('public/art/valley.webp')
-    const small = Buffer.from(cover.subarray(0, 128))
-    small.writeUInt32LE(small.length - 8, 4)
     const calls: Array<{ path: string; method: string; body: any }> = []
     const api = async (path: string, method = 'GET', body?: unknown) => {
       calls.push({ path, method, body })
@@ -162,7 +172,7 @@ describe('PR creation', () => {
       if (path === 'pulls') return pr
       return { sha: head }
     }
-    await publishBranch(api as WriteApi, task, draft, small, '')
+    await publishBranch(api as WriteApi, task, draft, cover, '')
     expect(
       calls.find((c) => c.path === 'git/trees')?.body.tree.map((f: { path: string }) => f.path),
     ).toEqual([branch + '/game.js', branch + '/game.json', branch + '/cover.webp'])
@@ -176,6 +186,52 @@ describe('PR creation', () => {
       body: expect.stringContaining('/preview/' + task.id + '/' + head),
     })
     expect(calls.at(-1)?.body.body).not.toContain(task.idea)
+  })
+  it('validates the preview URL and rejects truncated covers before making any remote change', async () => {
+    const api = vi.fn()
+    await expect(publishBranch(api, task, draft, cover, 'http://example.org/')).rejects.toThrow(/origin/)
+    const partial = Buffer.from(cover.subarray(0, 24))
+    partial.writeUInt32LE(partial.length - 8, 4)
+    await expect(publishBranch(api, task, draft, partial, '')).rejects.toThrow(/cover/)
+    expect(api).not.toHaveBeenCalled()
+  })
+  it('reuses the saved commit when retrying a job interrupted before PR creation', async () => {
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ ref: 'refs/heads/' + branch, object: { sha: head } }])
+      .mockResolvedValueOnce({ message: 'Add game [task ' + task.task + ']' })
+      .mockResolvedValueOnce(pr)
+    await expect(publishBranch(api, task, draft, cover, '')).resolves.toMatchObject({ sha: head, pr })
+    expect(api.mock.calls.filter(([, method]) => method)).toEqual([
+      ['pulls', 'POST', expect.objectContaining({ head: branch, base: 'main' })],
+    ])
+  })
+  it('never writes a stale edit or reopens a closed game', async () => {
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce([pr])
+      .mockResolvedValueOnce([{ ref: 'refs/heads/' + branch, object: { sha: head } }])
+      .mockResolvedValueOnce({ message: 'A different build' })
+      .mockResolvedValueOnce([{ ...pr, state: 'closed' }])
+    await expect(publishBranch(api, { ...task, base: revision }, draft, cover, '')).rejects.toThrow(
+      /different head/,
+    )
+    await expect(publishBranch(api, { ...task, base: head }, draft, cover, '')).rejects.toThrow(
+      /closed game/,
+    )
+    expect(api.mock.calls.filter(([, method]) => method)).toHaveLength(0)
+  })
+  it('does not request auto-merge for a PR with no required review', async () => {
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { type: 'pull_request', parameters: { require_code_owner_review: true } },
+        { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } },
+      ])
+      .mockResolvedValueOnce({ data: { node: { reviewDecision: null } } })
+    await expect(enableReviewedMerge(api, pr)).resolves.toBe(false)
+    expect(api).toHaveBeenCalledTimes(2)
   })
   it('will not enable auto-merge unless native GitHub protections apply', async () => {
     const api = vi.fn().mockResolvedValue([])

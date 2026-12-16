@@ -2,7 +2,7 @@ import { branchFor, gameIdPattern, gamesRepo, gamesRepoId, isActive, shaPattern 
 import type { GameMeta, Listing, SiteConfig } from '../shared/model.ts'
 import { metaSchema } from '../shared/validation.ts'
 import { ApiError } from './contract.ts'
-import type { Source } from './contract.ts'
+import type { BuildRequest, Source } from './contract.ts'
 
 export const apiVersion = '2026-03-10'
 export type GitRequest = <T>(path: string, body?: unknown) => Promise<T>
@@ -48,6 +48,37 @@ interface Run {
   status: string
   conclusion: string | null
 }
+// The browser cannot choose the repository, workflow, target branch or generator.
+export async function startGameRun(api: GitRequest, request: BuildRequest, checkOnly = false) {
+  if (checkOnly && (request.engine !== 'template' || request.base))
+    throw new Error('The connectivity check requires a fresh template')
+  const result = await api<{ workflow_run_id: number }>('actions/workflows/generate.yml/dispatches', {
+    ref: 'main',
+    inputs: {
+      task: request.task,
+      request: JSON.stringify(request),
+      ...(checkOnly ? { check_only: true } : {}),
+    },
+  })
+  if (!Number.isSafeInteger(result.workflow_run_id) || result.workflow_run_id <= 0)
+    throw new Error('Missing Actions run id')
+  return String(result.workflow_run_id)
+}
+
+export async function readGameRun(api: GitRequest, run: string, task: string): Promise<Run> {
+  if (!/^\d+$/.test(run)) throw new Error('Invalid Actions run id')
+  const info = await api<Run>('actions/runs/' + run)
+  if (
+    String(info.id) !== run ||
+    info.event !== 'workflow_dispatch' ||
+    info.display_title !== 'PicoTane / ' + task ||
+    info.head_branch !== 'main' ||
+    info.path !== '.github/workflows/generate.yml'
+  )
+    throw new ApiError(409, '制作依頼と実行結果が一致しません。')
+  return info
+}
+
 interface Tree {
   truncated: boolean
   tree: Array<{ type: string; path: string; sha: string }>
@@ -164,29 +195,13 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
         if (pr.state !== 'open' || pr.head.sha !== request.base)
           throw new ApiError(409, 'GitHubの最新の版を開き直してください。')
       }
-      // The browser cannot choose the repository, workflow, target branch, or generator.
-      const result = await api<{ workflow_run_id: number }>('actions/workflows/generate.yml/dispatches', {
-        ref: 'main',
-        inputs: { task: request.task, request: JSON.stringify(request) },
-      })
-      if (!Number.isSafeInteger(result.workflow_run_id) || result.workflow_run_id <= 0)
-        throw new Error('Missing Actions run id')
-      return String(result.workflow_run_id)
+      return startGameRun(api, request)
     },
     async check(project) {
       const { id, request, run } = project
       if (isActive(project.status)) {
         if (!run || !/^\d+$/.test(run)) return { status: 'failed', error: '実行IDが見つかりません。' }
-        const info = await api<Run>('actions/runs/' + run)
-        if (
-          String(info.id) !== run ||
-          info.event !== 'workflow_dispatch' ||
-          info.display_title !== 'PicoTane / ' + request.task ||
-          info.head_branch !== 'main' ||
-          info.path !== '.github/workflows/generate.yml'
-        ) {
-          throw new ApiError(409, '制作依頼と実行結果が一致しません。')
-        }
+        const info = await readGameRun(api, run, request.task)
         if (info.status !== 'completed') {
           if (info.status !== 'in_progress') return { status: 'queued' }
           const { jobs } = await api<{

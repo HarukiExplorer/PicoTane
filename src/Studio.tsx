@@ -337,6 +337,11 @@ function Review({
                     : '変更内容をGitHub Actionsに送信し、同じPRに新しい版を追加します。') +
                   ' 前の版も引き続き試遊できます。'}
           </p>
+          {dialog === 'revise' && config.engine === 'ai' && (
+            <p className="muted">
+              修正内容と前の版のコードをAIに送信します。利用料金が発生する場合があります。
+            </p>
+          )}
           {dialog === 'revise' && <p className="notice">{edit}</p>}
           <button className="primary full" onClick={() => void decide()}>
             {dialog === 'approve' ? 'ローカルで公開する' : dialog === 'close' ? '見送る' : '修正を開始'}

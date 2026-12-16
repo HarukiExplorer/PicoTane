@@ -1,6 +1,6 @@
 import { parse } from 'acorn'
 import { z } from 'zod'
-import { genres, maxCodeBytes, maxIdea, maxName, projectPattern, shaPattern } from './model.ts'
+import { gameHeader, genres, maxCodeBytes, maxIdea, maxName, projectPattern, shaPattern } from './model.ts'
 
 const line = (max: number) =>
   z
@@ -36,7 +36,7 @@ export const revisionSchema = z.strictObject({
 })
 
 // Parse only. Never evaluate a submitted game in a Worker request, build script or Node process.
-export function validateCode(source: string): string {
+export function validateCode(source: string, options: { stripPreamble?: boolean } = {}): string {
   if (!source.trim() || new TextEncoder().encode(source).length > maxCodeBytes) {
     throw new Error('Invalid game size')
   }
@@ -52,5 +52,8 @@ export function validateCode(source: string): string {
   ) {
     throw new Error('Expected a single function createGame(api)')
   }
-  return source
+  // Only discard comments after parsing the entire response as a single declaration.
+  const programText = options.stripPreamble ? source.slice(fn.start) : source
+  if (!gameHeader.test(programText)) throw new Error('Expected the player entry point first')
+  return programText
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize, Minimize, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react'
 import type { Listing } from '../shared/model'
-import { maxCodeBytes } from '../shared/model'
+import { gameHeader, maxCodeBytes } from '../shared/model'
 import { load, persist, recordPlay } from './client'
 
 type State = 'cover' | 'loading' | 'playing' | 'paused' | 'finished' | 'broken'
@@ -88,11 +88,7 @@ export default function Player({ game }: { game: Listing }) {
       })
       if (!response.ok) throw new Error()
       const code = await response.text()
-      if (
-        new TextEncoder().encode(code).length > maxCodeBytes ||
-        !/^\s*function\s+createGame\s*\(/.test(code)
-      )
-        throw new Error()
+      if (new TextEncoder().encode(code).length > maxCodeBytes || !gameHeader.test(code)) throw new Error()
       if (abort.signal.aborted) return
       setSource(code)
       setRound((r) => r + 1)
