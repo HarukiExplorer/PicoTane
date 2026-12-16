@@ -48,6 +48,8 @@ describe('Game program shape', () => {
   it.each([
     '',
     'import "x"',
+    '/* unexpected prefix */ function createGame(api) {}',
+    'function /* wrong header */ createGame(api) {}',
     'old()',
     'function createGame(api) {} extra()',
     'function createGame()',

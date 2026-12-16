@@ -11,6 +11,7 @@ export type Genre = keyof typeof genres
 export const maxIdea = 500
 export const maxName = 20
 export const maxCodeBytes = 48 * 1024
+export const gameHeader = /^\s*function\s+createGame\s*\(/
 export const maxCoverBytes = 192 * 1024
 export const gameIdPattern = /^[a-z0-9](?:[a-z0-9-]{1,46})[a-z0-9]$/
 export const projectPattern = /^[a-f0-9]{24}$/

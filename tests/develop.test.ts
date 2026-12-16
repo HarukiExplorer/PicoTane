@@ -48,6 +48,18 @@ describe('generation', () => {
     expect(init.body).not.toContain('test-only-secret')
     expect(draft.meta).toMatchObject({ title: sample.title, author: task.author })
   })
+  it('keeps the player entry point first when a model includes a leading comment', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(result({ ...sample, code: '/* 遊び方 */\n' + code }))
+        .mockResolvedValueOnce(result({ ...sample, code: 'anotherCall();\n' + code })),
+    )
+    expect((await develop(task, vi.fn())).code).toBe(code + '\n')
+    await expect(develop(task, vi.fn())).rejects.toThrow()
+  })
   it('rejects incomplete and invalid model output', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
     vi.stubGlobal(

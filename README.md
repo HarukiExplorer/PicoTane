@@ -76,7 +76,9 @@ npm run verify
 npm run format:check
 ```
 
-テストでは `.tmp/` に別のGitを作成します。通常の起動で作った作品は変更しません。自動試遊でブラウザが見つからない場合は `npx playwright install chromium` を実行するか、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` にインストール済みの実行ファイルを指定します。
+テストでは `.tmp/` に別のGitを作成します。通常の起動で作った作品は変更しません。GitHub連携のブラウザテストでは、GitHubの応答をローカルで再現し、送信の取り消し、PR作成と更新、旧版の試遊、マージ後の一覧反映を確認します。実際のPRや外部AIは使いません。
+
+自動試遊でブラウザが見つからない場合は `npx playwright install chromium` を実行するか、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` にインストール済みの実行ファイルを指定します。
 
 ゲーム一式を検証するには、あらかじめ `PicoTane-Games` を本体直下にクローンし、`npm run games:check` を実行します。
 

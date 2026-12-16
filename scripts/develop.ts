@@ -139,7 +139,7 @@ async function fromAi(task: BuildRequest, previous?: Draft): Promise<Draft> {
   if (!content) throw new Error('No game program was returned')
   const { code, ...details } = resultSchema.parse(JSON.parse(content))
   return {
-    code: validateCode(code.trim() + '\n'),
+    code: validateCode(code.trim() + '\n', { stripPreamble: true }),
     meta: metaSchema.parse({ ...details, author: task.author, createdAt: task.createdAt }),
   }
 }

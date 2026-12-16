@@ -20,7 +20,7 @@ export interface PullResponse {
   base: { ref: string; repo: { id: number } }
 }
 
-function previewBody(task: BuildRequest, sha: string, origin: string) {
+function previewOrigin(origin: string) {
   const url = new URL(origin || 'http://127.0.0.1:5174')
   if (
     (url.protocol !== 'https:' && url.origin !== 'http://127.0.0.1:5174') ||
@@ -31,12 +31,16 @@ function previewBody(task: BuildRequest, sha: string, origin: string) {
     url.hash
   )
     throw new Error('Invalid application origin')
-  const local = url.origin === 'http://127.0.0.1:5174'
+  return url.origin
+}
+
+function previewBody(task: BuildRequest, sha: string, origin: string) {
+  const local = origin === 'http://127.0.0.1:5174'
   return [
     '<!-- picotane:start -->',
     '## PicoTane',
     '',
-    '[このコミットを試遊する](' + url.origin + previewPath(task.id, sha) + ')',
+    '[このコミットを試遊する](' + origin + previewPath(task.id, sha) + ')',
     '',
     local
       ? '先に本体のディレクトリで `npm run dev:github` を起動してください。'
@@ -60,11 +64,13 @@ export function validateBundle(task: BuildRequest, draft: Draft, cover: Buffer) 
     throw new Error('Submission metadata mismatch')
   validateCode(draft.code)
   if (
-    !cover.length ||
+    cover.length < 20 ||
     cover.length > maxCoverBytes ||
     cover.toString('ascii', 0, 4) !== 'RIFF' ||
     cover.toString('ascii', 8, 12) !== 'WEBP' ||
-    cover.readUInt32LE(4) + 8 !== cover.length
+    cover.readUInt32LE(4) + 8 !== cover.length ||
+    !['VP8 ', 'VP8L', 'VP8X'].includes(cover.toString('ascii', 12, 16)) ||
+    cover.readUInt32LE(16) + 20 > cover.length
   )
     throw new Error('Invalid game cover')
 }
@@ -78,6 +84,7 @@ export async function publishBranch(
   origin: string,
 ) {
   validateBundle(task, draft, cover)
+  const site = previewOrigin(origin)
   const branch = branchFor(task.id)
   const head = gamesRepo.split('/')[0] + ':' + branch
   const [pull] = await api<PullResponse[]>('pulls?state=all&base=main&head=' + encodeURIComponent(head))
@@ -126,7 +133,7 @@ export async function publishBranch(
     else await api('git/refs', 'POST', { sha, ref: 'refs/heads/' + branch })
   }
   if (!sha || !shaPattern.test(sha)) throw new Error('No commit was saved')
-  const summary = previewBody(task, sha, origin)
+  const summary = previewBody(task, sha, site)
   const old = pull?.body || ''
   const markerBlock = /<!-- picotane:start -->[\s\S]*?<!-- picotane:end -->/
   const body = markerBlock.test(old)
@@ -136,7 +143,16 @@ export async function publishBranch(
   const pr = pull
     ? await api<PullResponse>('pulls/' + pull.number, 'PATCH', { body, title })
     : await api<PullResponse>('pulls', 'POST', { title, body, head: branch, base: 'main', draft: false })
-  if (pr.head.sha !== sha) throw new Error('PR head changed while publishing')
+  if (
+    pr.head.sha !== sha ||
+    pr.head.ref !== branch ||
+    pr.base.ref !== 'main' ||
+    String(pr.head.repo.id) !== gamesRepoId ||
+    String(pr.base.repo.id) !== gamesRepoId ||
+    pr.state !== 'open' ||
+    (pull && pr.number !== pull.number)
+  )
+    throw new Error('PR changed while publishing')
   return { pr, sha, branch }
 }
 

@@ -159,7 +159,11 @@ function Hero({ config, author, notify }: CommonProps) {
             <div className="hero-info mode" title="AIを呼び出さず、入力に合うサンプルを使って試作します">
               {config.mode === 'local' ? 'ローカル版' : 'GitHub連携版'} · テンプレートで試作
             </div>
-          ) : null}
+          ) : (
+            <div className="hero-info mode">
+              {config.mode === 'local' ? 'ローカル版' : 'GitHub連携版'} · AIで制作
+            </div>
+          )}
         </div>
       </section>
       {confirm && (

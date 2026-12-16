@@ -1,6 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import { cliApi } from '../server/dev.ts'
-import { githubApi, githubLibrary } from '../server/github.ts'
+import { githubApi, githubLibrary, readGameRun, startGameRun } from '../server/github.ts'
 import { gamesRepo, randomId } from '../shared/model.ts'
 import { requestSchema } from '../server/contract.ts'
 
@@ -17,39 +17,27 @@ const request = requestSchema.parse({
   author: { name: 'PicoTane', avatar: 0 },
   createdAt: new Date().toISOString(),
 })
-const { workflow_run_id: run } = await api<{ workflow_run_id: number }>(
-  'actions/workflows/generate.yml/dispatches',
-  {
-    ref: 'main',
-    inputs: { task: request.task, request: JSON.stringify(request), check_only: true },
-  },
-)
-if (!Number.isSafeInteger(run)) throw new Error('No workflow run ID was returned')
+const run = await startGameRun(api, request, true)
 console.log('https://github.com/' + gamesRepo + '/actions/runs/' + run)
 const started = Date.now()
 for (;;) {
   await wait(5000)
-  const result = await api<{
-    status: string
-    conclusion: string | null
-    display_title: string
-    head_branch: string
-    event: string
-  }>('actions/runs/' + run)
-  if (
-    result.display_title !== 'PicoTane / ' + request.task ||
-    result.head_branch !== 'main' ||
-    result.event !== 'workflow_dispatch'
-  )
-    throw new Error('Unrelated run returned by GitHub')
+  const result = await readGameRun(api, run, request.task)
   if (result.status === 'completed') {
     if (result.conclusion !== 'success') throw new Error('Playtest run ended with ' + result.conclusion)
-    const { jobs } = await api<{ jobs: Array<{ name: string; conclusion: string }> }>(
-      'actions/runs/' + run + '/jobs',
-    )
+    const { jobs } = await api<{
+      jobs: Array<{ name: string; conclusion: string; steps: Array<{ name: string; conclusion: string }> }>
+    }>('actions/runs/' + run + '/jobs')
     if (
-      !jobs.some((j) => j.name === 'develop' && j.conclusion === 'success') ||
-      jobs.some((j) => j.name === 'submit' && j.conclusion !== 'skipped')
+      !jobs.some(
+        (j) =>
+          j.name === 'develop' &&
+          j.conclusion === 'success' &&
+          ['Develop', 'Playtest'].every((name) =>
+            j.steps.some((s) => s.name === name && s.conclusion === 'success'),
+          ),
+      ) ||
+      !jobs.some((j) => j.name === 'submit' && j.conclusion === 'skipped')
     )
       throw new Error('Unexpected job result')
     console.log('GitHub development and browser playtest passed. No game PR was opened.')
