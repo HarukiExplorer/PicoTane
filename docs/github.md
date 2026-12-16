@@ -1,0 +1,58 @@
+# WebアプリとGitHub Actionsの連携
+
+ブラウザにはリポジトリのトークンを渡しません。Web APIは外向きのGitHub API呼び出しだけで依頼の送信と結果の取得を行います。ローカルPCを外部に公開したり、コールバック用のトンネルを開いたりする必要はありません。
+
+```mermaid
+sequenceDiagram
+    actor Author as 制作者
+    participant Web as PicoTane API
+    participant Job as GitHub Actions
+    participant Games as PicoTane-Games
+    actor Reviewer as レビュアー
+    Author->>Web: アイデアと作者情報
+    Web->>Job: workflow_dispatch (main, 依頼ID)
+    Job-->>Web: 実行ID
+    Job->>Job: 実装・形式検査・ブラウザで試遊
+    Job->>Games: games/作品IDにコミット
+    Job->>Games: 試遊リンク付きPRを作成または更新
+    Web->>Job: 実行IDで進捗を照会
+    Web->>Games: PRとコミットを照合
+    Web-->>Author: SHA固定の試遊URL
+    Reviewer->>Web: 同じコミットを試遊
+    Reviewer->>Games: レビューと承認
+    Games->>Games: 必須チェック後にmainへマージ
+    Web->>Games: mainのカタログを再取得
+```
+
+## 連携の境界
+
+- [generate.yml](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/.github/workflows/generate.yml) はゲーム側の `main` で実行します。ブラウザが送るのはアイデア、作者、作品IDです。API側で実行先、ワークフロー、ブランチ、生成方式を決定します。
+- Web側は [workflow_dispatchの応答](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) に含まれる実行IDを保存します。`2026-03-10` のGitHub REST APIを使用し、実行ID、ワークフローのパス、イベント、`main`、依頼IDを確認します。
+- `develop` ジョブは読み取り専用です。本体の `main` を取得し、AIまたはテンプレートで単一のゲーム関数とメタデータを生成します。ヘッドレスブラウザで起動と入力を確認し、描画から表紙を作成します。モデルのキーは生成ステップにだけ渡します。
+- `submit` ジョブは別のランナーで、生成時と同じ本体のコミットを使用します。3ファイルを再検査してGitのオブジェクトAPIで保存します。生成コードをこのジョブで実行しません。既存ブランチの強制更新はしません。
+- `/preview/<作品ID>/<コミットSHA>` はゲーム側の対象PRに属するコミットだけを読み込みます。修正は同じPRに追加し、過去の試遊URLも利用できます。古いコミットへの承認は新しいコミットには引き継ぎません。
+- ゲーム広場は `main` のコミットからメタデータを取得します。一覧のキャッシュ期間は最大60秒です。試遊版と公開版は同じサンドボックスで動きます。作品がマージされてもプラットフォームの再ビルドは不要です。
+
+## 権限と運用
+
+| 設定場所                    | 設定項目                                 | 用途                                               |
+| --------------------------- | ---------------------------------------- | -------------------------------------------------- |
+| ローカルの本体              | GitHub CLI または `GAMES_DISPATCH_TOKEN` | 依頼の送信、実行・PR・公開版の読み取り             |
+| ゲーム側のActions Secrets   | `OPENAI_API_KEY`                         | AIモードのみ                                       |
+| ゲーム側のActions Variables | `OPENAI_MODEL`                           | 任意の対応モデル                                   |
+| ゲーム側のActions Variables | `PICOTANE_URL`                           | 将来の公開先。未設定時は `http://127.0.0.1:5174`   |
+| ゲーム側のActions           | 標準の `GITHUB_TOKEN`                    | ジョブ中のブランチとPR作成、検証ワークフローの起動 |
+
+GitHub Actionsのデフォルト権限は読み取りです。ゲーム用リポジトリの [Actions設定](https://github.com/HarukiExplorer/PicoTane-Games/settings/actions) で、GitHub ActionsによるPRの作成を許可します。GitHubの設定上は作成と承認が同じスイッチですが、このワークフローはレビューを投稿しません。ゲームには人間のコード所有者の承認が必要です。
+
+`GITHUB_TOKEN` によるPRの作成では、通常の [pull_requestトリガー](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) が承認待ちになる場合があります。提出時に `verify.yml` をゲームブランチに対して明示的に実行します。
+
+自動マージは、コード所有者レビューと必須チェックの設定、およびPRのレビュー状態を確認してからGitHubに依頼します。設定を確認できなかったときはPRを残します。GitHubのChecksとレビュー状態を確認して手動でマージできます。
+
+## 運用上の制約
+
+- アイデアをパスやシェルコマンドに展開しません。Actionsの入力は公開情報として扱い、秘密情報を含めないでください。依頼者のブラウザ用の編集キーはGitHubへ送りません。
+- 外部AIが失敗した場合は試作テンプレートに切り替えずに失敗とします。利用状況はモデル提供元で確認してください。
+- 試作版のゲームはプレイヤーのDOMに直接読み込まず、サンドボックス内で実行します。自動テストは内容の適切さや面白さを保証しないため、公開前に人間が試遊します。
+- GitHubの処理時間、API制限、Actionsのキューによって待ち時間は変わります。アプリで実行ページとPRを開けます。
+- 公開環境の生成機能は初期状態でオフです。実運用ではアクセス制限や利用上限を確認し、必要に応じてBot対策や費用上限を加えてください。

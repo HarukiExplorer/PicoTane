@@ -27,5 +27,17 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run format:check
-      - run: npm run typecheck
+      - run: npm run build
       - run: npm test
+      - run: npm run deploy:check
+      - name: Check out the published game library
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HarukiExplorer/PicoTane-Games
+          ref: main
+          path: PicoTane-Games
+          persist-credentials: false
+      - name: Playtest the starter games
+        run: npm run games:check
+      - name: Exercise the website against an isolated local Git repository
+        run: npm run test:e2e

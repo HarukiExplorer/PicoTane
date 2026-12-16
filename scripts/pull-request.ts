@@ -1,0 +1,179 @@
+import { type BuildRequest, type Draft } from '../server/contract.ts'
+import {
+  branchFor,
+  gamesRepo,
+  gamesRepoId,
+  maxCoverBytes,
+  previewPath,
+  shaPattern,
+} from '../shared/model.ts'
+import { metaSchema, validateCode } from '../shared/validation.ts'
+
+export type GitMethod = 'GET' | 'POST' | 'PATCH'
+export type WriteApi = <T>(path: string, method?: GitMethod, body?: unknown) => Promise<T>
+export interface PullResponse {
+  number: number
+  node_id: string
+  body: string | null
+  state: string
+  head: { sha: string; ref: string; repo: { id: number } }
+  base: { ref: string; repo: { id: number } }
+}
+
+function previewBody(task: BuildRequest, sha: string, origin: string) {
+  const url = new URL(origin || 'http://127.0.0.1:5174')
+  if (
+    (url.protocol !== 'https:' && url.origin !== 'http://127.0.0.1:5174') ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  )
+    throw new Error('Invalid application origin')
+  const local = url.origin === 'http://127.0.0.1:5174'
+  return [
+    '<!-- picotane:start -->',
+    '## PicoTane',
+    '',
+    '[このコミットを試遊する](' + url.origin + previewPath(task.id, sha) + ')',
+    '',
+    local
+      ? '先に本体のディレクトリで `npm run dev:github` を起動してください。'
+      : 'ブラウザで動作を確認してください。',
+    '',
+    '- 試遊対象のコミット `' + sha + '`',
+    '- 制作方法は' + (task.engine === 'ai' ? 'AI生成' : 'テンプレート試作') + 'です。',
+    '- 操作や内容と3ファイルの差分を確認し、問題がなければApproveしてください。',
+    '- 承認と必須チェックの後、mainに入った作品が公開されます。',
+    '<!-- picotane:end -->',
+  ].join('\n')
+}
+
+export function validateBundle(task: BuildRequest, draft: Draft, cover: Buffer) {
+  const meta = metaSchema.parse(draft.meta)
+  if (
+    meta.author.name !== task.author.name ||
+    meta.author.avatar !== task.author.avatar ||
+    meta.createdAt !== task.createdAt
+  )
+    throw new Error('Submission metadata mismatch')
+  validateCode(draft.code)
+  if (
+    !cover.length ||
+    cover.length > maxCoverBytes ||
+    cover.toString('ascii', 0, 4) !== 'RIFF' ||
+    cover.toString('ascii', 8, 12) !== 'WEBP' ||
+    cover.readUInt32LE(4) + 8 !== cover.length
+  )
+    throw new Error('Invalid game cover')
+}
+
+// Git's object API provides an atomic three-file commit. No checkout or execution of the game branch.
+export async function publishBranch(
+  api: WriteApi,
+  task: BuildRequest,
+  draft: Draft,
+  cover: Buffer,
+  origin: string,
+) {
+  validateBundle(task, draft, cover)
+  const branch = branchFor(task.id)
+  const head = gamesRepo.split('/')[0] + ':' + branch
+  const [pull] = await api<PullResponse[]>('pulls?state=all&base=main&head=' + encodeURIComponent(head))
+  if (
+    pull &&
+    (pull.state !== 'open' ||
+      pull.base.ref !== 'main' ||
+      String(pull.base.repo.id) !== gamesRepoId ||
+      pull.head.ref !== branch ||
+      String(pull.head.repo.id) !== gamesRepoId)
+  )
+    throw new Error('Unexpected PR or closed game')
+  const refs = await api<{ ref: string; object: { sha: string } }[]>('git/matching-refs/heads/' + branch)
+  const tip = refs.find((ref) => ref.ref === 'refs/heads/' + branch)?.object.sha
+  if (pull && !tip) throw new Error('The PR branch is missing')
+  const marker = '[task ' + task.task + ']'
+  let sha = tip
+  const last = tip ? await api<{ message: string }>('git/commits/' + tip) : null
+  if (!last?.message.trim().endsWith(marker)) {
+    if ((tip ?? null) !== task.base || Boolean(pull) !== Boolean(task.base))
+      throw new Error('The game has a different head')
+    const parent = task.base ?? (await api<{ object: { sha: string } }>('git/ref/heads/main')).object.sha
+    if (!shaPattern.test(parent)) throw new Error('Invalid parent')
+    const commit = await api<{ tree: { sha: string } }>('git/commits/' + parent)
+    const image = await api<{ sha: string }>('git/blobs', 'POST', {
+      encoding: 'base64',
+      content: cover.toString('base64'),
+    })
+    const file = { mode: '100644', type: 'blob' }
+    const tree = await api<{ sha: string }>('git/trees', 'POST', {
+      base_tree: commit.tree.sha,
+      tree: [
+        { ...file, path: branch + '/game.js', content: draft.code },
+        { ...file, path: branch + '/game.json', content: JSON.stringify(draft.meta, null, 2) + '\n' },
+        { ...file, path: branch + '/cover.webp', sha: image.sha },
+      ],
+    })
+    const result = await api<{ sha: string }>('git/commits', 'POST', {
+      tree: tree.sha,
+      parents: [parent],
+      message: (task.base ? 'Update ' : 'Add ') + 'PicoTane game ' + task.id + ' ' + marker,
+    })
+    sha = result.sha
+    if (!shaPattern.test(sha)) throw new Error('Invalid revision')
+    if (task.base) await api('git/refs/heads/' + branch, 'PATCH', { sha, force: false })
+    else await api('git/refs', 'POST', { sha, ref: 'refs/heads/' + branch })
+  }
+  if (!sha || !shaPattern.test(sha)) throw new Error('No commit was saved')
+  const summary = previewBody(task, sha, origin)
+  const old = pull?.body || ''
+  const markerBlock = /<!-- picotane:start -->[\s\S]*?<!-- picotane:end -->/
+  const body = markerBlock.test(old)
+    ? old.replace(markerBlock, () => summary)
+    : [summary, old].filter(Boolean).join('\n\n')
+  const title = '[PicoTane] ' + draft.meta.title.replaceAll('@', '＠')
+  const pr = pull
+    ? await api<PullResponse>('pulls/' + pull.number, 'PATCH', { body, title })
+    : await api<PullResponse>('pulls', 'POST', { title, body, head: branch, base: 'main', draft: false })
+  if (pr.head.sha !== sha) throw new Error('PR head changed while publishing')
+  return { pr, sha, branch }
+}
+
+export async function enableReviewedMerge(api: WriteApi, pr: PullResponse) {
+  // Never enable automatic merging on a branch without both human and CI gates.
+  const rules = await api<
+    Array<{
+      type: string
+      parameters?: {
+        require_code_owner_review?: boolean
+        required_status_checks?: Array<{ context: string }>
+      }
+    }>
+  >('rules/branches/main')
+  const reviewed = rules.some((r) => r.type === 'pull_request' && r.parameters?.require_code_owner_review)
+  const checked = rules.some(
+    (r) =>
+      r.type === 'required_status_checks' &&
+      r.parameters?.required_status_checks?.some((check) => check.context === 'verify'),
+  )
+  if (!reviewed || !checked) return false
+  const variables = { id: pr.node_id, sha: pr.head.sha }
+  const state = await api<{
+    data?: { node?: { reviewDecision?: string; autoMergeRequest?: { enabledAt: string } } }
+  }>('graphql', 'POST', {
+    query:
+      'query Review($id: ID!) { node(id:$id) { ... on PullRequest { reviewDecision autoMergeRequest { enabledAt } } } }',
+    variables: { id: pr.node_id },
+  })
+  if (state.data?.node?.autoMergeRequest) return true
+  if (!['REVIEW_REQUIRED', 'APPROVED'].includes(state.data?.node?.reviewDecision || '')) return false
+  const result = await api<{
+    data?: { enablePullRequestAutoMerge?: { pullRequest?: { number: number } } }
+  }>('graphql', 'POST', {
+    query:
+      'mutation Enable($id: ID!, $sha: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId:$id, expectedHeadOid:$sha, mergeMethod:SQUASH}) { pullRequest { number } } }',
+    variables,
+  })
+  return result.data?.enablePullRequestAutoMerge?.pullRequest?.number === pr.number
+}

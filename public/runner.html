@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta name="referrer" content="no-referrer">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PicoTane Player</title>
+    <style>
+      html, body, canvas { width: 100%; height: 100%; overflow: hidden; margin: 0; display: block; background: #0d0d16; touch-action: none; user-select: none; -webkit-user-select: none; }
+      canvas { outline: 0; cursor: crosshair; }
+    </style>
+  </head>
+  <body>
+    <canvas width="960" height="540" tabindex="0" aria-label="ゲーム画面"></canvas>
+    <script>
+    'use strict';
+    // A fresh opaque-origin frame hosts each game. Only the dedicated Worker sees its code.
+    function gameThread() {
+      const canvas = new OffscreenCanvas(960, 540);
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const send = self.postMessage.bind(self);
+      const input = { keys: {}, pressed: {}, x: 480, y: 270, tap: false, down: false };
+      let score = 0, over = false, won = false, note;
+      const api = Object.freeze({
+        ctx, width: canvas.width, height: canvas.height, input,
+        score(value) { if (Number.isFinite(value)) score = Math.max(0, Math.min(99999999, Math.floor(value))); },
+        end(win = false) { over = true; won = Boolean(win); },
+        sound(hz = 660, seconds = .09) { note = [Number(hz), Number(seconds)]; }
+      });
+      ctx.imageSmoothingEnabled = false;
+      const tick = createGame(api);
+      if (typeof tick !== 'function') throw new Error('Expected game loop');
+      self.onmessage = ({ data }) => {
+        Object.assign(input, data.input);
+        note = undefined;
+        tick(data.dt);
+        const frame = canvas.transferToImageBitmap();
+        send({ frame, score, over, won, note }, [frame]);
+      };
+      send({ ready: true });
+    }
+
+    const canvas = document.querySelector('canvas');
+    const screen2d = canvas.getContext('2d', { alpha: false });
+    const input = { keys: {}, pressed: {}, x: 480, y: 270, tap: false, down: false };
+    let channel, game, timer, previous = 0, waiting = false, paused = false, started = false;
+    let raf, pointer;
+    const end = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+      game?.terminate();
+      game = null;
+    };
+    const fail = () => {
+      end();
+      channel?.postMessage({ type: 'error' });
+    };
+    function schedule() {
+      cancelAnimationFrame(raf);
+      if (!game || paused || waiting) return;
+      raf = requestAnimationFrame(now => {
+        const dt = previous ? Math.max(.001, Math.min(.05, (now - previous) / 1000)) : 1/60;
+        previous = now;
+        waiting = true;
+        timer = setTimeout(fail, 3500);
+        game.postMessage({ dt, input });
+        input.pressed = {};
+        input.tap = false;
+      });
+    }
+
+    function resetInput() {
+      input.keys = {};
+      input.pressed = {};
+      input.tap = input.down = false;
+      pointer = undefined;
+    }
+    function key(code, down) {
+      if (!/^(Arrow(Up|Down|Left|Right)|Space|Enter|Key[A-Z]|Digit[0-9])$/.test(code)) return;
+      if (down && !input.keys[code]) input.pressed[code] = true;
+      input.keys[code] = down;
+    }
+    function track(e) {
+      input.x = Math.max(0, Math.min(959, e.clientX / window.innerWidth * 960));
+      input.y = Math.max(0, Math.min(539, e.clientY / window.innerHeight * 540));
+    }
+    canvas.addEventListener('pointerdown', e => {
+      if (paused || pointer !== undefined) return;
+      pointer = e.pointerId;
+      canvas.setPointerCapture(pointer);
+      track(e);
+      input.down = input.tap = true;
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (pointer === undefined || e.pointerId === pointer) track(e);
+    });
+    canvas.addEventListener('lostpointercapture', e => {
+      if (pointer === e.pointerId) {
+        input.down = false;
+        pointer = undefined;
+      }
+    });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    window.addEventListener('blur', resetInput);
+    for (const type of ['keydown','keyup']) window.addEventListener(type, e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.code === 'Tab') return;
+      if (type === 'keydown' && (e.code === 'Escape' || e.code === 'KeyP') && !e.repeat) {
+        channel?.postMessage({ type: 'pause' });
+      }
+      key(e.code, type === 'keydown');
+      e.preventDefault();
+    });
+    window.addEventListener('message', e => {
+      if (channel || e.source !== parent || parent === window || !e.ports[0] || e.data?.type !== 'mount') return;
+      channel = e.ports[0];
+      channel.onmessage = ({ data }) => {
+        if (data.type === 'key') key(data.code, data.down);
+        if (data.type === 'pause') {
+          paused = data.paused;
+          previous = 0;
+          resetInput();
+          schedule();
+        }
+        if (data.type === 'stop') end();
+      };
+      try {
+        if (typeof e.data.code !== 'string' || e.data.code.length > 49152) return fail();
+        const blob = new Blob(["'use strict';\n", e.data.code, '\n(', gameThread.toString(), ')();'], {type:'text/javascript'});
+        const url = URL.createObjectURL(blob);
+        game = new Worker(url);
+        URL.revokeObjectURL(url);
+        game.onerror = fail;
+        game.onmessageerror = fail;
+        timer = setTimeout(fail, 5000);
+        let last = -1;
+        game.onmessage = ({ data }) => {
+          if (!game) return;
+          clearTimeout(timer);
+          if (data?.ready === true && !started) {
+            started = true;
+            schedule();
+            return;
+          }
+          if (!waiting || !(data?.frame instanceof ImageBitmap) || data.frame.width !== 960 || data.frame.height !== 540) return fail();
+          screen2d.drawImage(data.frame, 0, 0);
+          data.frame.close();
+          if (last !== data.score || data.over === true || data.note) {
+            const score = Number.isSafeInteger(data.score) && data.score >= 0 && data.score <= 99999999 ? data.score : 0;
+            const note = data.note;
+            const sound = Array.isArray(note) && Number.isFinite(note[0]) && Number.isFinite(note[1]) ? [Math.min(1800, Math.max(100, note[0])), Math.min(.4, Math.max(.03, note[1]))] : null;
+            channel.postMessage({type: 'frame', score, won: data.won === true, over: data.over === true, sound});
+            last = score;
+          }
+          waiting = false;
+          if (data.over === true) end();
+          else schedule();
+        };
+      } catch {
+        fail();
+      }
+    });
+    window.addEventListener('pagehide', end);
+    </script>
+  </body>
+</html>

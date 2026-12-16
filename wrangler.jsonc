@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "picotane",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+  },
+  "vars": {
+    "ALLOW_BUILDS": "false",
+    "GAME_ENGINE": "template",
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "STUDIO",
+        "class_name": "Studio",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Studio"],
+    },
+  ],
+  "ratelimits": [
+    {
+      "name": "BUILD_LIMIT",
+      "namespace_id": "7101",
+      "simple": {
+        "limit": 3,
+        "period": 60,
+      },
+    },
+    {
+      "name": "READ_LIMIT",
+      "namespace_id": "7102",
+      "simple": {
+        "limit": 120,
+        "period": 60,
+      },
+    },
+  ],
+}
