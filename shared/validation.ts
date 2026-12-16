@@ -1,0 +1,58 @@
+import { parse } from 'acorn'
+import { z } from 'zod'
+import { genres, maxCodeBytes, maxIdea, maxName, projectPattern, shaPattern } from './model.ts'
+
+const line = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\p{Cc}\p{Cf}]+$/u)
+
+export const authorSchema = z.strictObject({
+  name: line(maxName),
+  avatar: z.int().min(0).max(7),
+})
+export const detailsSchema = z.strictObject({
+  title: line(40),
+  genre: z.enum(Object.keys(genres) as [keyof typeof genres, ...(keyof typeof genres)[]]),
+  description: line(180),
+  controls: line(120),
+})
+export const metaSchema = detailsSchema.extend({
+  author: authorSchema,
+  createdAt: z.iso.datetime(),
+})
+export const ideaSchema = z.string().trim().min(1).max(maxIdea)
+export const submissionSchema = z.strictObject({
+  id: z.string().regex(projectPattern),
+  idea: ideaSchema,
+  author: authorSchema,
+  turnstile: z.string().max(2048).optional(),
+})
+export const revisionSchema = z.strictObject({
+  idea: ideaSchema,
+  base: z.string().regex(shaPattern).nullable(),
+  turnstile: z.string().max(2048).optional(),
+})
+
+// Parse only. Never evaluate a submitted game in a Worker request, build script or Node process.
+export function validateCode(source: string): string {
+  if (!source.trim() || new TextEncoder().encode(source).length > maxCodeBytes) {
+    throw new Error('Invalid game size')
+  }
+  const program = parse(source, { ecmaVersion: 2023, sourceType: 'script' })
+  const fn = program.body[0]
+  if (
+    program.body.length !== 1 ||
+    fn?.type !== 'FunctionDeclaration' ||
+    fn.id?.name !== 'createGame' ||
+    fn.params.length !== 1 ||
+    fn.async ||
+    fn.generator
+  ) {
+    throw new Error('Expected a single function createGame(api)')
+  }
+  return source
+}
