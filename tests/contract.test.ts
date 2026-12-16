@@ -25,7 +25,7 @@ describe('Browser to GitHub contract', () => {
     }
   })
 
-  it('rejects URLs and additional fields in metadata', () => {
+  it('rejects injected source fields and multi-line metadata', () => {
     const meta = {
       title: '星',
       genre: 'action',

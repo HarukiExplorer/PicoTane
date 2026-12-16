@@ -1,0 +1,197 @@
+import { describe, expect, it, vi } from 'vitest'
+import { githubLibrary, type GitRequest } from '../server/github'
+import { type BuildRequest, type RecordData } from '../server/contract'
+import { branchFor, gamesRepo, gamesRepoId, randomId } from '../shared/model'
+import { enableReviewedMerge, publishBranch, type WriteApi } from '../scripts/pull-request'
+import { readFile } from 'node:fs/promises'
+
+const task: BuildRequest = {
+  id: randomId(),
+  task: randomId(),
+  base: null,
+  engine: 'template',
+  createdAt: new Date().toISOString(),
+  author: { name: '空', avatar: 6 },
+  idea: '空の旅',
+}
+const branch = branchFor(task.id)
+const revision = '0'.repeat(40)
+const head = '1'.repeat(40)
+const repository = { id: Number(gamesRepoId) }
+const pr = {
+  head: { sha: head, ref: branch, repo: repository },
+  base: { ref: 'main', repo: repository },
+  state: 'open',
+  number: 7,
+  node_id: 'pr-id',
+  body: null,
+}
+const meta = {
+  title: '空の旅',
+  description: '空を飛ぼう',
+  genre: 'action' as const,
+  controls: 'タップ',
+  author: task.author,
+  createdAt: task.createdAt,
+}
+const response = { encoding: 'base64', content: Buffer.from(JSON.stringify(meta)).toString('base64') }
+const draft = { meta, code: 'function createGame(api) { return function tick(dt) {} }' }
+const project: RecordData = {
+  id: task.id,
+  author: task.author,
+  request: task,
+  ownerHash: 'private',
+  status: 'queued',
+  run: '88',
+  versions: [],
+  createdAt: task.createdAt,
+  updatedAt: task.createdAt,
+}
+const run = {
+  id: 88,
+  event: 'workflow_dispatch',
+  display_title: 'PicoTane / ' + task.task,
+  head_branch: 'main',
+  path: '.github/workflows/generate.yml',
+  status: 'completed',
+  conclusion: 'success',
+}
+const mock = (fn: (key: string) => unknown) => {
+  const api = vi.fn(async (path: string) => fn(path))
+  return { api, source: githubLibrary(api as GitRequest, { mode: 'live', engine: 'template' }) }
+}
+describe('GitHub bridge', () => {
+  it('dispatches only the trusted workflow on main, without browser credentials', async () => {
+    const { api, source } = mock(() => ({ workflow_run_id: 88 }))
+    expect(await source.submit(task)).toBe('88')
+    expect(api).toHaveBeenCalledWith('actions/workflows/generate.yml/dispatches', {
+      ref: 'main',
+      inputs: { task: task.task, request: JSON.stringify(task) },
+    })
+  })
+  it('does not treat an unrelated or stale run as success', async () => {
+    for (const patch of [
+      { event: 'push' },
+      { head_branch: branch },
+      { id: 7 },
+      { path: 'wrong.yml' },
+      { display_title: 'other' },
+    ]) {
+      const { source } = mock(() => ({ ...run, ...patch }))
+      await expect(source.check(project)).rejects.toThrow()
+    }
+  })
+  it('maps actual Actions steps to browser progress', async () => {
+    const { source } = mock((path) =>
+      path.endsWith('jobs')
+        ? {
+            jobs: [
+              {
+                name: 'develop',
+                status: 'in_progress',
+                steps: [{ name: 'Playtest', status: 'in_progress' }],
+              },
+            ],
+          }
+        : { ...run, status: 'in_progress' },
+    )
+    expect(await source.check(project)).toEqual({ status: 'testing' })
+  })
+  it('binds an action to a specific PR commit and reads that version', async () => {
+    const { api, source } = mock((path) => {
+      if (path.startsWith('actions/runs')) return run
+      if (path.startsWith('pulls?')) return [pr]
+      if (path.startsWith('git/commits/'))
+        return { message: 'new [task ' + task.task + ']', committer: { date: task.createdAt } }
+      if (path.startsWith('contents/')) return response
+      throw new Error('Unexpected path')
+    })
+    const result = await source.check(project)
+    expect(result).toMatchObject({ status: 'review', pr: 7, version: { sha: head, meta } })
+    expect(api).toHaveBeenCalledWith('contents/' + branch + '/game.json?ref=' + head)
+    const preview = await source.preview(task.id, head)
+    expect(preview.source).toEqual(
+      'https://raw.githubusercontent.com/' + gamesRepo + '/' + head + '/' + branch + '/game.js',
+    )
+  })
+  it('refuses an unknown SHA, a fork or a non-main target even when the id looks valid', async () => {
+    const { source } = mock((path) => (path.startsWith('pulls?') ? [pr] : []))
+    await expect(source.preview(task.id, revision)).rejects.toThrow()
+    for (const wrong of [
+      { ...pr, head: { ...pr.head, repo: { id: 7 } } },
+      { ...pr, base: { ...pr.base, ref: 'other' } },
+    ]) {
+      const { source } = mock(() => [wrong])
+      await expect(source.preview(task.id, head)).rejects.toThrow()
+    }
+  })
+  it('plays an earlier commit from the same pull request', async () => {
+    const { source } = mock((path) =>
+      path.startsWith('pulls?') ? [pr] : path.endsWith('per_page=100') ? [{ sha: revision }] : response,
+    )
+    expect((await source.preview(task.id, revision)).revision).toBe(revision)
+  })
+  it('builds the gallery from main, independent of PR heads', async () => {
+    const { api, source } = mock((path) => {
+      if (path === 'git/ref/heads/main') return { object: { sha: revision } }
+      if (path === 'git/trees/' + revision + '?recursive=1')
+        return {
+          truncated: false,
+          tree: [{ type: 'blob', path: 'games/sky-cat/game.json', sha: revision }],
+        }
+      if (path === 'contents/games/sky-cat/game.json?ref=' + revision) return response
+      throw new Error(path)
+    })
+    expect((await source.list())[0]).toMatchObject({ revision, id: 'sky-cat' })
+    expect(await source.list()).toHaveLength(1)
+    expect(api).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('PR creation', () => {
+  it('writes exactly one game on a new branch and includes a pinned playtest URL', async () => {
+    const cover = await readFile('public/art/valley.webp')
+    const small = Buffer.from(cover.subarray(0, 128))
+    small.writeUInt32LE(small.length - 8, 4)
+    const calls: Array<{ path: string; method: string; body: any }> = []
+    const api = async (path: string, method = 'GET', body?: unknown) => {
+      calls.push({ path, method, body })
+      if (method === 'GET' && (path.startsWith('pulls?') || path.startsWith('git/matching-refs'))) return []
+      if (path === 'git/ref/heads/main') return { object: { sha: revision } }
+      if (path === 'git/commits/' + revision) return { tree: { sha: revision } }
+      if (path === 'pulls') return pr
+      return { sha: head }
+    }
+    await publishBranch(api as WriteApi, task, draft, small, '')
+    expect(
+      calls.find((c) => c.path === 'git/trees')?.body.tree.map((f: { path: string }) => f.path),
+    ).toEqual([branch + '/game.js', branch + '/game.json', branch + '/cover.webp'])
+    expect(calls.find((c) => c.path === 'git/refs')?.body).toEqual({
+      sha: head,
+      ref: 'refs/heads/' + branch,
+    })
+    expect(calls.at(-1)?.body).toMatchObject({
+      base: 'main',
+      head: branch,
+      body: expect.stringContaining('/preview/' + task.id + '/' + head),
+    })
+    expect(calls.at(-1)?.body.body).not.toContain(task.idea)
+  })
+  it('will not enable auto-merge unless native GitHub protections apply', async () => {
+    const api = vi.fn().mockResolvedValue([])
+    expect(await enableReviewedMerge(api, pr)).toBe(false)
+    expect(api).toHaveBeenCalledOnce()
+    const locked = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { type: 'pull_request', parameters: { require_code_owner_review: true } },
+        { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } },
+      ])
+      .mockResolvedValueOnce({ data: { node: { reviewDecision: 'REVIEW_REQUIRED' } } })
+      .mockResolvedValueOnce({
+        data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } },
+      })
+    expect(await enableReviewedMerge(locked, pr)).toBe(true)
+    expect(locked.mock.calls[2][2].variables).toEqual({ id: pr.node_id, sha: head })
+  })
+})

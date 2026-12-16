@@ -1,0 +1,239 @@
+import { branchFor, gameIdPattern, gamesRepo, gamesRepoId, isActive, shaPattern } from '../shared/model.ts'
+import type { GameMeta, Listing, SiteConfig } from '../shared/model.ts'
+import { metaSchema } from '../shared/validation.ts'
+import { ApiError } from './contract.ts'
+import type { Source } from './contract.ts'
+
+export const apiVersion = '2026-03-10'
+export type GitRequest = <T>(path: string, body?: unknown) => Promise<T>
+export function githubApi(token?: string): GitRequest {
+  return async <T>(path: string, body?: unknown) => {
+    const response = await fetch('https://api.github.com/repos/' + gamesRepo + '/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': apiVersion,
+        'Content-Type': 'application/json',
+        'User-Agent': 'PicoTane',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (!response.ok)
+      throw new ApiError(response.status === 404 ? 404 : 502, 'GitHubから情報を取得できませんでした。')
+    return (await response.json()) as T
+  }
+}
+
+interface Ref {
+  ref: string
+  sha: string
+  repo: { id: number } | null
+}
+interface Pull {
+  number: number
+  head: Ref
+  base: Ref
+  state: string
+  merged_at: string | null
+}
+interface Run {
+  id: number
+  event: string
+  display_title: string
+  head_branch: string
+  path: string
+  status: string
+  conclusion: string | null
+}
+interface Tree {
+  truncated: boolean
+  tree: Array<{ type: string; path: string; sha: string }>
+}
+
+function publicFile(id: string, sha: string, name: string) {
+  if (!shaPattern.test(sha) || !gameIdPattern.test(id)) throw new ApiError(404, '不正な参照です。')
+  return 'https://raw.githubusercontent.com/' + gamesRepo + '/' + sha + '/games/' + id + '/' + name
+}
+
+function listing(id: string, revision: string, meta: GameMeta): Listing {
+  return {
+    ...meta,
+    id,
+    revision,
+    source: publicFile(id, revision, 'game.js'),
+    cover: publicFile(id, revision, 'cover.webp'),
+  }
+}
+
+export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
+  let previous = new Map<string, { blob: string; meta: GameMeta }>()
+  let cache: { time: number; sha: string; entries: Listing[] } | undefined
+  let loading: Promise<Listing[]> | undefined
+
+  async function readMeta(id: string, sha: string) {
+    const response = await api<{ encoding: string; content: string }>(
+      'contents/games/' + id + '/game.json?ref=' + sha,
+    )
+    if (response.encoding !== 'base64' || response.content.length > 6200)
+      throw new Error('Invalid metadata size')
+    const raw = Uint8Array.from(atob(response.content.replace(/\s+/g, '')), (c) => c.charCodeAt(0))
+    return metaSchema.parse(JSON.parse(new TextDecoder().decode(raw)))
+  }
+
+  async function load() {
+    const {
+      object: { sha },
+    } = await api<{ object: { sha: string } }>('git/ref/heads/main')
+    if (!shaPattern.test(sha)) throw new Error('Invalid main commit')
+    if (sha === cache?.sha) {
+      cache.time = Date.now()
+      return cache.entries
+    }
+    const tree = await api<Tree>('git/trees/' + sha + '?recursive=1')
+    if (tree.truncated) throw new ApiError(503, '作品一覧を取得できませんでした。')
+    const items = tree.tree.filter(
+      (entry) => entry.type === 'blob' && /^games\/[a-z0-9-]{3,48}\/game\.json$/.test(entry.path),
+    )
+    const fresh = new Map<string, { blob: string; meta: GameMeta }>()
+    const entries: Listing[] = []
+    for (let i = 0; i < items.length; i += 5) {
+      await Promise.all(
+        items.slice(i, i + 5).map(async (file) => {
+          const id = file.path.split('/')[1]
+          if (!gameIdPattern.test(id)) return
+          const old = previous.get(id)
+          const meta = old?.blob === file.sha ? old.meta : await readMeta(id, sha)
+          fresh.set(id, { blob: file.sha, meta })
+          entries.push(listing(id, sha, meta))
+        }),
+      )
+    }
+    previous = fresh
+    entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+    cache = { sha, entries, time: Date.now() }
+    return entries
+  }
+  async function list() {
+    if (cache && Date.now() - cache.time < 60000) return cache.entries
+    if (!loading)
+      loading = load().finally(() => {
+        loading = undefined
+      })
+    return loading
+  }
+
+  async function pullFor(id: string, number?: number): Promise<Pull> {
+    const head = branchFor(id)
+    const result = number
+      ? await api<Pull>('pulls/' + number)
+      : (
+          await api<Pull[]>(
+            'pulls?state=all&base=main&head=' + encodeURIComponent(gamesRepo.split('/')[0] + ':' + head),
+          )
+        )[0]
+    if (
+      !result ||
+      result.head.ref !== head ||
+      String(result.head.repo?.id) !== gamesRepoId ||
+      result.base.ref !== 'main' ||
+      String(result.base.repo?.id) !== gamesRepoId ||
+      !shaPattern.test(result.head.sha)
+    ) {
+      throw new ApiError(404, 'この作品のプルリクエストが見つかりません。')
+    }
+    return result
+  }
+  return {
+    config,
+    list,
+    async preview(id, sha) {
+      const pr = await pullFor(id)
+      if (pr.head.sha !== sha) {
+        const history = await api<{ sha: string }[]>('pulls/' + pr.number + '/commits?per_page=100')
+        if (!history.some((commit) => commit.sha === sha))
+          throw new ApiError(404, 'このコミットは試遊対象に含まれていません。')
+      }
+      return listing(id, sha, await readMeta(id, sha))
+    },
+    async submit(request) {
+      if (request.base) {
+        const pr = await pullFor(request.id)
+        if (pr.state !== 'open' || pr.head.sha !== request.base)
+          throw new ApiError(409, 'GitHubの最新の版を開き直してください。')
+      }
+      // The browser cannot choose the repository, workflow, target branch, or generator.
+      const result = await api<{ workflow_run_id: number }>('actions/workflows/generate.yml/dispatches', {
+        ref: 'main',
+        inputs: { task: request.task, request: JSON.stringify(request) },
+      })
+      if (!Number.isSafeInteger(result.workflow_run_id) || result.workflow_run_id <= 0)
+        throw new Error('Missing Actions run id')
+      return String(result.workflow_run_id)
+    },
+    async check(project) {
+      const { id, request, run } = project
+      if (isActive(project.status)) {
+        if (!run || !/^\d+$/.test(run)) return { status: 'failed', error: '実行IDが見つかりません。' }
+        const info = await api<Run>('actions/runs/' + run)
+        if (
+          String(info.id) !== run ||
+          info.event !== 'workflow_dispatch' ||
+          info.display_title !== 'PicoTane / ' + request.task ||
+          info.head_branch !== 'main' ||
+          info.path !== '.github/workflows/generate.yml'
+        ) {
+          throw new ApiError(409, '制作依頼と実行結果が一致しません。')
+        }
+        if (info.status !== 'completed') {
+          if (info.status !== 'in_progress') return { status: 'queued' }
+          const { jobs } = await api<{
+            jobs: { name: string; status: string; steps?: { name: string; status: string }[] }[]
+          }>('actions/runs/' + run + '/jobs')
+          if (jobs.some((job) => job.name === 'submit' && job.status !== 'queued'))
+            return { status: 'saving' }
+          return {
+            status: jobs.some((job) =>
+              job.steps?.some((s) => s.name === 'Playtest' && s.status !== 'queued'),
+            )
+              ? 'testing'
+              : 'coding',
+          }
+        }
+        if (info.conclusion !== 'success')
+          return {
+            status: 'failed',
+            error: 'GitHub Actionsで制作が完了しませんでした。実行結果を確認してください。',
+          }
+      }
+      const pr = await pullFor(id, project.pr)
+      if (pr.state === 'closed' && !pr.merged_at) return { status: 'closed', pr: pr.number }
+      const sha = pr.head.sha
+      let version
+      if (project.versions[0]?.sha !== sha) {
+        const commit = await api<{
+          message: string
+          parents: { sha: string }[]
+          committer: { date: string }
+        }>('git/commits/' + sha)
+        if (
+          !commit.message.trim().endsWith('[task ' + request.task + ']') ||
+          (request.base && commit.parents[0]?.sha !== request.base)
+        )
+          return {
+            status: 'failed',
+            error: '試遊の対象と依頼した版が一致しません。GitHubで状態を確認してください。',
+          }
+        version = { sha, meta: await readMeta(id, sha), savedAt: commit.committer.date }
+      }
+      if (pr.merged_at) {
+        if (cache && cache.time < Date.parse(pr.merged_at)) cache.time = 0
+        const live = (await list()).some((game) => game.id === id)
+        return { status: live ? 'published' : 'merged', pr: pr.number, version }
+      }
+      return { status: 'review', pr: pr.number, version }
+    },
+  }
+}

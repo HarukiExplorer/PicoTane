@@ -64,7 +64,7 @@ export interface Project {
 }
 export interface SiteConfig {
   mode: 'live' | 'local' | 'read-only'
-  turnstileKey?: string
+  engine: 'ai' | 'template'
 }
 
 export function randomId() {

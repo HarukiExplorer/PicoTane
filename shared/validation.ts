@@ -29,12 +29,10 @@ export const submissionSchema = z.strictObject({
   id: z.string().regex(projectPattern),
   idea: ideaSchema,
   author: authorSchema,
-  turnstile: z.string().max(2048).optional(),
 })
 export const revisionSchema = z.strictObject({
   idea: ideaSchema,
   base: z.string().regex(shaPattern).nullable(),
-  turnstile: z.string().max(2048).optional(),
 })
 
 // Parse only. Never evaluate a submitted game in a Worker request, build script or Node process.

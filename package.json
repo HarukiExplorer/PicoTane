@@ -8,7 +8,12 @@
     "node": ">=24.14.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5173 --strictPort",
+    "dev:ai": "node --env-file-if-exists=.env.local node_modules/vite/bin/vite.js --mode ai --port 5175 --strictPort --bypass-lock",
+    "dev:github": "node --env-file-if-exists=.env.local node_modules/vite/bin/vite.js --mode github --port 5174 --strictPort --bypass-lock",
+    "dev:github-ai": "node --env-file-if-exists=.env.local node_modules/vite/bin/vite.js --mode github-ai --port 5174 --strictPort --bypass-lock",
+    "games:check": "node scripts/check-games.ts",
+    "github:check": "node --env-file-if-exists=.env.local scripts/check-github.ts",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
@@ -22,7 +27,6 @@
   },
   "dependencies": {
     "acorn": "^8.15.0",
-    "jose": "^6.1.0",
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
