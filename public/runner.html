@@ -51,7 +51,7 @@
     const screen2d = canvas.getContext('2d', { alpha: false });
     const input = { keys: {}, pressed: {}, x: 480, y: 270, tap: false, down: false };
     let channel, game, timer, previous = 0, waiting = false, paused = false, started = false;
-    let raf, pointer;
+    let raf, pointer, drewTap = false;
     const end = () => {
       clearTimeout(timer);
       cancelAnimationFrame(raf);
@@ -70,6 +70,9 @@
         previous = now;
         waiting = true;
         timer = setTimeout(fail, 3500);
+        // Acknowledge the tap when this exact tick has actually reached the canvas.
+        // New input may arrive while the worker is drawing the previous frame.
+        drewTap = input.tap;
         game.postMessage({ dt, input });
         input.pressed = {};
         input.tap = false;
@@ -165,9 +168,9 @@
               sounds.push([Math.min(1800, Math.max(100, item[0])), Math.min(.4, Math.max(.03, item[1]))]);
             else if (typeof item === 'string') badCue = true;
           }
-          if (last !== data.score || data.over === true || sounds.length || badCue) {
+          if (drewTap || last !== data.score || data.over === true || sounds.length || badCue) {
             const score = Number.isSafeInteger(data.score) && data.score >= 0 && data.score <= 99999999 ? data.score : 0;
-            channel.postMessage({type: 'frame', score, won: data.won === true, over: data.over === true, sounds, badCue});
+            channel.postMessage({type: 'frame', score, won: data.won === true, over: data.over === true, sounds, badCue, drewTap});
             last = score;
           }
           waiting = false;
