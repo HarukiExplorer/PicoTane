@@ -2,11 +2,20 @@ import { test, expect } from '@playwright/test'
 import { exampleAudio } from '../../scripts/audio-plan'
 import { playtest } from '../../scripts/playtest'
 import { renderAudio } from '../../shared/synth'
+import { renderSpatial } from '../../scripts/spatial-preview'
 import { waitForLocalPreview } from './preview'
 
 declare global {
   interface Window {
-    audioProbe: () => { state: string; loops: number; clips: number; lastClip: number; peak: number }
+    audioProbe: () => {
+      state: string
+      loops: number
+      clips: number
+      lastClip: number
+      peak: number
+      panners: string[]
+      channels: number
+    }
   }
 }
 
@@ -23,7 +32,15 @@ test('a local score plays in the trusted mixer with independent volumes and tran
       context: AudioContext | undefined,
       loops = 0,
       clips = 0,
-      lastClip = 0
+      lastClip = 0,
+      channels = 0
+    const panners: PannerNode[] = []
+    const createPanner = AudioContext.prototype.createPanner
+    AudioContext.prototype.createPanner = function () {
+      const node = createPanner.call(this)
+      panners.push(node)
+      return node
+    }
     AudioContext.prototype.createGain = function () {
       const gain = create.call(this)
       if (!analyser) {
@@ -35,8 +52,10 @@ test('a local score plays in the trusted mixer with independent volumes and tran
     }
     const start = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.loop) loops++
-      else {
+      if (this.loop) {
+        loops++
+        channels = this.buffer!.numberOfChannels
+      } else {
         clips++
         lastClip = this.buffer!.length
       }
@@ -50,6 +69,8 @@ test('a local score plays in the trusted mixer with independent volumes and tran
         loops,
         clips,
         lastClip,
+        channels,
+        panners: panners.map((p) => p.panningModel),
         peak: Math.max(...data.map(Math.abs)),
       }
     }
@@ -72,10 +93,20 @@ test('a local score plays in the trusted mixer with independent volumes and tran
     if (r.url().endsWith('/game.js')) sources.push(r.url())
   })
   await button('音量調整').click()
+  const space = button('空間オーディオ')
+  await expect(space).toHaveAttribute('aria-pressed', 'true')
   await button('クリアの効果音を試聴').click()
   await expect.poll(async () => (await probe()).clips).toBe(1)
+  expect((await probe()).panners).toEqual(['HRTF'])
+  await space.click()
+  await expect(space).toHaveAttribute('aria-pressed', 'false')
+  await button('ジャンプの効果音を試聴').click()
+  await expect.poll(async () => (await probe()).clips).toBe(2)
+  expect((await probe()).panners).toEqual(['HRTF'])
+  await space.click()
   await button('BGMを試聴').click()
   await expect.poll(async () => (await probe()).loops).toBe(1)
+  expect((await probe()).channels).toBe(2)
   await expect.poll(async () => (await probe()).peak).toBeGreaterThan(0.002)
   await button('BGMを停止').click()
   await expect.poll(async () => (await probe()).peak).toBeLessThan(0.0001)
@@ -104,7 +135,8 @@ test('a local score plays in the trusted mixer with independent volumes and tran
   const screen = page.frameLocator('iframe').locator('canvas')
   const box = await screen.boundingBox()
   await screen.click({ position: { x: (box!.width * 367) / 960, y: (box!.height * 255) / 540 } })
-  await expect.poll(async () => (await probe()).clips).toBe(2)
+  await expect.poll(async () => (await probe()).clips).toBe(3)
+  expect((await probe()).panners).toEqual(['HRTF', 'HRTF'])
   await expect(page.locator('.score b')).not.toHaveText('0')
   await button('リスタート').click()
   await expect.poll(async () => (await probe()).loops).toBe(3)
@@ -142,6 +174,110 @@ test('a local score plays in the trusted mixer with independent volumes and tran
   expect(errors).toEqual([])
 })
 
+test('the home sampler compares styles and revises the idea without submitting or loading a game', async ({
+  page,
+}) => {
+  const requests: string[] = []
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const root = document.documentElement
+      const key = this.loop ? 'loops' : 'clips'
+      root.dataset[key] = String(Number(root.dataset[key] ?? 0) + 1)
+      start.apply(this, args)
+    }
+  })
+  page.on('request', (request) => {
+    if (request.method() === 'POST' || request.url().endsWith('/game.js')) requests.push(request.url())
+  })
+  await page.goto('/#sound')
+  const dialog = page.getByRole('dialog', { name: 'サウンドを試す' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(dialog).toBeVisible()
+  const html = page.locator('html')
+  await expect(html).not.toHaveAttribute('data-loops', /./)
+  await button('アンビエントを試聴').click()
+  await expect(html).toHaveAttribute('data-loops', '1')
+  await button('ジャンプの効果音を試聴').click()
+  await expect(html).toHaveAttribute('data-clips', '1')
+  await button('アンビエントを停止').click()
+  await button('閉じる').click()
+  await expect(dialog).toHaveCount(0)
+  const idea = page.getByLabel('ゲームのアイデア')
+  await idea.fill('夜空を飛ぶゲーム')
+  for (const [i, label] of ['シンセウェーブ', 'ボサノバ'].entries()) {
+    await button('サウンドを試す').click()
+    await page.setViewportSize({ width: 360, height: 740 })
+    await button(label + 'を試聴').click()
+    await expect(html).toHaveAttribute('data-loops', String(i + 2))
+    expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+    await button(label + 'をアイデアに追加').click()
+    await expect(idea).toHaveValue('夜空を飛ぶゲーム\nBGMは' + label + '。動きのある立体効果音をつけて。')
+  }
+  expect(requests).toEqual([])
+})
+
+test('a listener can switch a published legacy game to a spatial score and return to the original', async ({
+  page,
+}) => {
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      document.documentElement.dataset[this.loop ? 'bgm' : 'effect'] = 'on'
+      start.apply(this, args)
+    }
+    const tone = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (...args) {
+      document.documentElement.dataset.oscillator = 'on'
+      tone.apply(this, args)
+    }
+  })
+  await page.goto('/play/jelly-pop')
+  await btn('音量調整').click()
+  const select = page.getByLabel('サウンドアレンジ')
+  await expect(select).toHaveValue('')
+  await expect(page.getByLabel('BGMの音量')).toHaveCount(0)
+  await select.selectOption('orchestral')
+  await expect(btn('空間オーディオ')).toBeVisible()
+  await btn('プレイする').click()
+  const html = page.locator('html')
+  await expect(html).toHaveAttribute('data-bgm', 'on')
+  const canvas = page.frameLocator('iframe').locator('canvas')
+  const collect = async () => {
+    const box = await canvas.boundingBox()
+    await canvas.click({ position: { x: (box!.width * 367) / 960, y: (box!.height * 255) / 540 } })
+  }
+  await collect()
+  await expect(html).toHaveAttribute('data-effect', 'on')
+  await expect(html).not.toHaveAttribute('data-oscillator', 'on')
+  await btn('音量調整').click()
+  await select.selectOption('')
+  await btn('リスタート').click()
+  await expect(btn('一時停止')).toBeEnabled()
+  await collect()
+  await expect(html).toHaveAttribute('data-oscillator', 'on')
+  await page.reload()
+  await btn('音量調整').click()
+  await expect(select).toHaveValue('')
+})
+
+test('the headphone mix moves a passing effect across both channels and preserves its tail', async () => {
+  const plan = { ...exampleAudio, bgm: null, sfx: exampleAudio.sfx.filter((s) => s.name === 'jump') }
+  const bank = renderAudio(plan)
+  const [left, right] = (await renderSpatial(plan, bank)).get('jump')!
+  const dry = bank.effects.jump!.length
+  const rms = (channel: Float32Array, start: number, end: number) => {
+    const excerpt = channel.slice(Math.floor(dry * start), Math.floor(dry * end))
+    return Math.sqrt(excerpt.reduce((n, x) => n + x * x, 0) / excerpt.length)
+  }
+  expect(rms(left, 0.12, 0.32)).toBeGreaterThan(rms(right, 0.12, 0.32) * 1.18)
+  expect(rms(right, 0.62, 0.84)).toBeGreaterThan(rms(left, 0.62, 0.84) * 1.18)
+  expect(rms(right, 1, 1.1)).toBeGreaterThan(0.00001)
+  for (const channel of [left, right])
+    expect(channel.every((n) => Number.isFinite(n) && Math.abs(n) < 1)).toBe(true)
+})
+
 test('candidate playtest rejects a missing cue and accepts the declared one', async ({ browser }) => {
   const game = `function createGame(api) {
     let x=0
@@ -154,7 +290,7 @@ test('candidate playtest rejects a missing cue and accepts the declared one', as
       c.fillStyle='orange'
       x+=dt*50
       c.fillRect(x,120,75,75)
-      if(api.input.tap)api.sfx('collect')
+      if(api.input.tap)api.sfx('collect',api.input.x,api.input.y)
     }
   }`
   await expect(playtest(browser, game, { version: 1, bgm: null, sfx: [] })).rejects.toThrow(

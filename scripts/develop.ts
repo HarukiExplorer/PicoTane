@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { audioFormat, audioInstructions, templateAudio } from './audio-plan.ts'
+import { toneCues } from '../shared/scores.ts'
 import { genres, maxCodeBytes } from '../shared/model.ts'
 import { detailsSchema, metaSchema, validateCode } from '../shared/validation.ts'
 import type { BuildRequest, Draft } from '../server/contract.ts'
@@ -55,11 +56,12 @@ async function fromTemplate(task: BuildRequest, read: ReadGame, previous?: Draft
     requested ||
     previous?.meta.title ||
     (subject.length > 0 && subject.length <= 20 ? subject : base.meta.title + '＋')
-  const audio = templateAudio(task.idea, previous?.meta.audio)
+  const audio = templateAudio(task.idea, previous?.meta.audio, id)
+  const trigger = '(' + JSON.stringify(toneCues[id] ?? {}) + ")[hz] ?? (hz < 300 ? 'hit' : 'collect')"
   const soundAdapter = !audio
     ? 'api'
     : audio.sfx.length
-      ? "{ ...api, sound: hz => api.sfx(hz < 300 ? 'hit' : 'collect') }"
+      ? '{ ...api, sound: hz => api.sfx(' + trigger + ', api.input.x, api.input.y) }'
       : '{ ...api, sound: () => {} }'
   const code = [
     'function createGame(api) {',

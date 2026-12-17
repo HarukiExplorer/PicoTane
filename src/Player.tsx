@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Headphones,
   Maximize,
   Minimize,
   Pause,
@@ -10,7 +11,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import type { Cue } from '../shared/audio'
+import { styles, type Cue, type Style, type AudioPlan } from '../shared/audio'
+import { preset, styleNames } from '../shared/scores'
 import type { Listing } from '../shared/model'
 import { gameHeader, maxCodeBytes } from '../shared/model'
 import { PlayerAudio } from './audio'
@@ -45,9 +47,30 @@ export default function Player({ game }: { game: Listing }) {
   const [levels, setLevels] = useState(() => ({
     music: load<number>('musicVolume', 55),
     effects: load<number>('effectsVolume', 90),
+    spatial: load<boolean>('spatialEffects', true),
   }))
   const [showLevels, setShowLevels] = useState(false)
   const [listening, setListening] = useState(false)
+  const [arrangement, setArrangement] = useState<Style | ''>('')
+  function scoreFor(value: Style | ''): AudioPlan | undefined {
+    if (!value) return game.audio
+    const score = preset(value)
+    if (game.id === 'beat-bunny' && score.bgm) score.bgm.bpm = 125
+    return score
+  }
+  const plan = scoreFor(arrangement)
+  function selectSound(value: Style | '') {
+    if (state.current === 'cover') stopPreview()
+    audio.changeScore(value ? game.id : undefined)
+    setArrangement(value)
+    if (state.current === 'playing' || state.current === 'paused') {
+      try {
+        audio.arm(scoreFor(value), { ...levels, muted })
+      } catch {
+        setMuted(true)
+      }
+    }
+  }
   const loader = useRef<AbortController | null>(null)
   const state = useRef<State>('cover')
   const timer = useRef(0)
@@ -74,7 +97,7 @@ export default function Player({ game }: { game: Listing }) {
   }, [audio, change])
   function arm(silent: boolean) {
     try {
-      audio.arm(game.audio, { ...levels, muted: silent })
+      audio.arm(plan, { ...levels, muted: silent })
     } catch {
       // A blocked audio device should never prevent play.
       setMuted(true)
@@ -228,8 +251,8 @@ export default function Player({ game }: { game: Listing }) {
       setFull(true)
     }
   }
-  const buses: ('music' | 'effects')[] = game.audio?.bgm ? ['music', 'effects'] : ['effects']
-  const hasScore = game.audio && (game.audio.bgm || game.audio.sfx.length > 0)
+  const buses: ('music' | 'effects')[] = plan?.bgm ? ['music', 'effects'] : ['effects']
+  const hasScore = plan && (plan.bgm || plan.sfx.length > 0)
   const running = status === 'playing' || status === 'paused'
   return (
     <div className={'player' + (full ? ' full-player' : '')} ref={shell}>
@@ -343,6 +366,24 @@ export default function Player({ game }: { game: Listing }) {
       </div>
       {showLevels && (
         <div className="mix-panel" role="group" aria-label="音量の設定">
+          {!game.audio && (
+            <label className="arrangement">
+              <span>サウンド</span>
+              <select
+                aria-label="サウンドアレンジ"
+                value={arrangement}
+                disabled={status === 'loading'}
+                onChange={(e) => selectSound(e.currentTarget.value as Style | '')}
+              >
+                <option value="">作品の音（標準）</option>
+                {styles.map((style) => (
+                  <option value={style} key={style}>
+                    {styleNames[style]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {buses.map((bus) => (
             <label key={bus}>
               <span>{bus === 'music' ? 'BGM' : '効果音'}</span>
@@ -358,15 +399,33 @@ export default function Player({ game }: { game: Listing }) {
               <output>{levels[bus]}%</output>
             </label>
           ))}
-          {status === 'cover' && game.audio && hasScore && (
+          {plan?.version === 2 && plan.sfx.length > 0 && (
+            <div className="spatial-choice">
+              <button
+                aria-pressed={levels.spatial}
+                aria-label="空間オーディオ"
+                onClick={() => {
+                  const next = { ...levels, spatial: !levels.spatial }
+                  setLevels(next)
+                  persist('spatialEffects', next.spatial)
+                  audio.levels({ ...next, muted })
+                }}
+              >
+                <Headphones size={16} />
+                空間オーディオ<span>{levels.spatial ? 'オン' : 'オフ'}</span>
+              </button>
+              <span>{levels.spatial ? 'ヘッドホン推奨' : '効果音を中央で再生'}</span>
+            </div>
+          )}
+          {status === 'cover' && plan && hasScore && (
             <div className="auditions">
-              {game.audio.bgm && (
+              {plan.bgm && (
                 <button disabled={muted} onClick={previewMusic} aria-pressed={listening}>
                   {listening ? <Pause size={14} /> : <Play size={14} />}
                   {listening ? 'BGMを停止' : 'BGMを試聴'}
                 </button>
               )}
-              {game.audio.sfx.map(({ name }) => (
+              {plan.sfx.map(({ name }) => (
                 <button
                   key={name}
                   disabled={muted}

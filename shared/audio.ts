@@ -1,25 +1,43 @@
-// PicoTane audio v1. Keep this data-only contract identical in both repositories:
+// PicoTane audio v1 and v2. Keep this data-only contract identical in both repositories:
 // PicoTane/shared/audio.ts and PicoTane-Games/.github/audio.ts. No runtime dependencies.
-export const voices = ['bell', 'pluck', 'flute', 'chip'] as const
+const classic = ['bell', 'pluck', 'flute', 'chip'] as const
+export const voices = [...classic, 'keys', 'glass', 'strings', 'marimba', 'saw', 'square'] as const
+export const styles = ['ambient', 'synthwave', 'bossa', 'orchestral', 'arcade', 'aquatic'] as const
+export const motions = ['focus', 'sweep', 'rise', 'fall', 'orbit', 'approach', 'pass', 'recede'] as const
+export type Style = (typeof styles)[number]
+export type Motion = (typeof motions)[number]
 export const effects = ['action', 'jump', 'collect', 'hit', 'shoot', 'bounce', 'win', 'lose'] as const
-export const timbres = [...voices, 'noise'] as const
+export const timbres = [
+  ...voices,
+  'noise',
+  'bubble',
+  'impact',
+  'whoosh',
+  'laser',
+  'shimmer',
+  'spring',
+  'rumble',
+  'click',
+] as const
 export type Cue = (typeof effects)[number]
 export type Voice = (typeof timbres)[number]
 export interface Music {
   bpm: number
   voice: (typeof voices)[number]
+  style?: Style
   chords: string
   melody: string
   beat: string
 }
 export interface Effect {
   name: Cue
+  motion?: Motion
   voice: Voice
   notes: string
   stepMs: number
 }
 export interface AudioPlan {
-  version: 1
+  version: 1 | 2
   bgm: Music | null
   sfx: Effect[]
 }
@@ -54,14 +72,17 @@ export function isCue(value: unknown): value is Cue {
   return choice(effects, value)
 }
 export function isAudioPlan(value: unknown): value is AudioPlan {
-  if (!fields(value, ['version', 'bgm', 'sfx']) || value.version !== 1) return false
+  if (!fields(value, ['version', 'bgm', 'sfx']) || (value.version !== 1 && value.version !== 2))
+    return false
+  const spatial = value.version === 2
   const { bgm, sfx } = value
   if (
     bgm !== null &&
     !(
-      fields(bgm, ['bpm', 'voice', 'chords', 'melody', 'beat']) &&
+      fields(bgm, ['bpm', 'voice', 'chords', 'melody', 'beat', ...(spatial ? ['style'] : [])]) &&
+      (!spatial || choice(styles, bgm.style)) &&
       numberIn(bgm.bpm, 64, 180) &&
-      choice(voices, bgm.voice) &&
+      choice(spatial ? voices : classic, bgm.voice) &&
       matches(bgm.chords, chordsPattern) &&
       matches(bgm.melody, melodyPattern) &&
       matches(bgm.beat, beatPattern)
@@ -72,10 +93,11 @@ export function isAudioPlan(value: unknown): value is AudioPlan {
   const used = new Set<Cue>()
   for (const fx of sfx) {
     if (
-      !fields(fx, ['name', 'voice', 'notes', 'stepMs']) ||
+      !fields(fx, ['name', 'voice', 'notes', 'stepMs', ...(spatial ? ['motion'] : [])]) ||
+      (spatial && !choice(motions, fx.motion)) ||
       !isCue(fx.name) ||
       used.has(fx.name) ||
-      !choice(timbres, fx.voice) ||
+      !choice(spatial ? timbres : [...classic, 'noise'], fx.voice) ||
       !matches(fx.notes, notesPattern) ||
       !numberIn(fx.stepMs, 30, 150)
     )

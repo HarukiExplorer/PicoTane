@@ -36,11 +36,13 @@ Use the profile icon in the upper right to change your display name before creat
 
 ### Add music and sound effects
 
+Open [the local sound sampler](http://127.0.0.1:5173/#sound) or select the headphones next to the idea field. Compare six stereo arrangements and eight effects per arrangement. Try **Jump** (`ジャンプ`) on headphones and toggle **Spatial audio** (`空間オーディオ`) to hear the difference. You can add the selected style to your idea without submitting a build.
+
 Try `A jelly puzzle with bell music and sound effects` or `ゼリーをつなぐパズル。ベルのBGMと効果音をつけて`. Open **Audio settings** (`音量調整`, the sliders under the game) before pressing Play. Select **Preview music** (`BGMを試聴`) or an effect to hear it. Music and effects have separate volume controls.
 
-Templates use a built-in score. In AI mode, the same model response contains the game's code, original score and named effects. Revisions include the previous score. This uses additional text tokens in the existing request, with no separate audio service or key. The browser synthesizes sound locally from the optional `audio` field in `game.json`. Old games can still use `api.sound`.
+Templates use a score that matches the selected style or game. In AI mode, the same model response contains the game's code, original score and named effects. Revisions include the previous score. This uses additional text tokens in the existing request, with no separate audio service or key. The browser synthesizes sound locally from the optional `audio` field in `game.json`. Old games can still use `api.sound`. For a game without a score, select an optional arrangement under `サウンドアレンジ` to try music and new effects during the current session. Reopening the game restores its original audio.
 
-Run `npm run audio:preview` to export the example loop, effects and a short mix to `.tmp/audio/`. Pass a local game file with `npm run audio:preview -- path/to/game.json` to render that game's score without running its JavaScript. See the [audio format, playback and checks](docs/audio.md) (in Japanese).
+Run `npm run audio:preview` to export the example loop, effects and a short mix to `.tmp/audio/`. `styles.wav` switches styles every six seconds and `effects.wav` plays one spatial cue every two seconds. Rendering spatial effects uses Chromium offline. Pass a local game file with `npm run audio:preview -- path/to/game.json` to render that game's score without running its JavaScript. See the [audio format, playback and checks](docs/audio.md) (in Japanese).
 
 ## Choose a mode
 

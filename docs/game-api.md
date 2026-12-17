@@ -30,7 +30,7 @@ function createGame({ ctx, width, height, input, score, sound, end }) {
 - `input.x` と `input.y` はゲーム内座標です。`input.down` は押下中、`input.tap` は押した瞬間だけ有効です。
 - `input.keys.ArrowLeft` は押している間、`input.pressed.ArrowLeft` は押した最初のフレームだけ有効です。キー名は KeyboardEvent.code に従います。PとEscは一時停止用です。
 - `score(点数)` は現在の得点を更新します。`sound(周波数, 秒数)` は短い効果音を鳴らします。
-- `sfx('collect')` などで `game.json` の `audio.sfx` に登録した効果音を1回鳴らします。得点が変わる瞬間などに呼びます。
+- `sfx('collect')` や `sfx('collect', x, y)` で `game.json` の `audio.sfx` に登録した効果音を1回鳴らします。得点が変わる瞬間などに呼びます。座標は省略できます。渡す場合は画面上の発生位置を指定します。横0〜960、縦0〜540の範囲に収めて空間音響に使います。
 - `end(true)` はクリア、`end(false)` はゲーム終了です。BGMが止まり、登録済みの `win` または `lose` が鳴ります。この2つはプレイヤーが担当します。
 
 BGMはプレイ開始時に自動でループします。曲や効果音の指定方法と音だけを確認する手順は[音の生成と再生](audio.md)を参照してください。
