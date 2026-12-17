@@ -20,9 +20,15 @@ const draft = await develop(
     const [meta, code] = await Promise.all([read('game.json'), read('game.js')])
     return { meta: metaSchema.parse(JSON.parse(meta)), code: validateCode(code) }
   },
-  ({ input, cached, output }) => {
+  ({ input, cached, output, model }) => {
     const summary =
-      'OpenAI tokens — input ' + input + ' (including ' + cached + ' cached), output ' + output
+      (model ? 'OpenAI model — ' + model + '\n\n' : '') +
+      'OpenAI tokens — input ' +
+      input +
+      ' (including ' +
+      cached +
+      ' cached), output ' +
+      output
     console.log(summary)
     if (process.env.GITHUB_STEP_SUMMARY) {
       try {
