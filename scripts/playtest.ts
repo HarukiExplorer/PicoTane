@@ -47,7 +47,10 @@ export async function playtest(browser: Browser, source: string, audio?: AudioPl
             document.body.dataset.started = '1'
             if (
               e.data.badCue ||
-              e.data.sounds.some((event: unknown) => typeof event === 'string' && !cues.includes(event))
+              e.data.sounds.some((event: string | number[] | { cue: string }) => {
+                if (Array.isArray(event)) return false
+                return !cues.includes(typeof event === 'string' ? event : event.cue)
+              })
             )
               document.body.dataset.missingSound = '1'
           }

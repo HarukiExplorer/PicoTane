@@ -14,7 +14,7 @@ const task: BuildRequest = {
 }
 const sample = {
   title: '風の旅',
-  audio: { version: 1 as const, bgm: null, sfx: [] },
+  audio: { version: 2 as const, bgm: null, sfx: [] },
   genre: 'race' as const,
   description: '風を切って進もう',
   controls: 'タップで加速',

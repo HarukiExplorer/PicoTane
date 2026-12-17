@@ -182,7 +182,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await page.getByRole('button', { name: '制作を開始' }).click()
   await page.waitForURL('**/preview/**')
   const first = page.url()
-  expect(current!.body).toContain('BGM 108 BPM、効果音4種類')
+  expect(current!.body).toContain('BGM 108 BPM、効果音8種類')
   await expect(page.getByRole('link', { name: 'PR #42' })).toHaveAttribute(
     'href',
     'https://github.com/' + gamesRepo + '/pull/42',
@@ -201,9 +201,9 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   expect(submissions).toBe(2)
   expect(savedAgain).toBe(1)
   const [firstPlan, secondPlan] = [...versions.values()].map(({ draft }) => draft.meta.audio)
-  expect(firstPlan?.bgm?.voice).toBe('bell')
+  expect(firstPlan?.bgm?.style).toBe('aquatic')
   expect(secondPlan?.bgm).toBeNull()
-  expect(current!.body).toContain('BGMなし、効果音4種類')
+  expect(current!.body).toContain('BGMなし、効果音8種類')
   expect(current!.body).not.toContain('BGM 108 BPM')
   expect(secondPlan?.sfx).toEqual(firstPlan?.sfx)
   await expect(page.getByRole('link', { name: 'PR #42' })).toBeVisible()

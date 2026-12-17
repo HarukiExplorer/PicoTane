@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, afterEach } from 'vitest'
-import { isAudioPlan, type AudioPlan, effects, voices } from '../shared/audio'
+import { isAudioPlan, type AudioPlan, effects, voices, styles, timbres, motions } from '../shared/audio'
 import { checkAudio, measure } from '../scripts/audio-check'
 import { audioFormat, exampleAudio, templateAudio } from '../scripts/audio-plan'
 import { renderAudio, sampleRate } from '../shared/synth'
 import { serializeMeta } from '../shared/validation'
+import { preset, remixTones, styleNames } from '../shared/scores'
 import { develop } from '../scripts/develop'
 import type { BuildRequest } from '../server/contract'
 
@@ -39,7 +40,7 @@ afterEach(() => {
 describe('audio contract and sound generation', () => {
   it('renders a deterministic loop, all cue clips and a continuous seam', () => {
     const { bank, report } = checkAudio(exampleAudio)
-    expect(report).toContain('4 effects')
+    expect(report).toContain('8 effects (stereo)')
     expect(bank.music!.length).toBe(Math.round(((32 * 60) / music.bpm) * sampleRate))
     expect(measure(bank.music!, true).seam).toBeLessThan(0.04)
     expect(Object.keys(bank.effects)).toEqual(exampleAudio.sfx.map((fx) => fx.name))
@@ -54,7 +55,7 @@ describe('audio contract and sound generation', () => {
   })
   it('bounds render duration and metadata for the largest allowed score', () => {
     const audio: AudioPlan = {
-      version: 1,
+      version: 2,
       bgm: {
         ...music,
         bpm: 64,
@@ -84,6 +85,77 @@ describe('audio contract and sound generation', () => {
     }
     expect(checkAudio({ ...exampleAudio, bgm: null }).bank.music).toBeNull()
     expect(checkAudio({ version: 1, bgm: null, sfx: [] }).bank.effects).toEqual({})
+  })
+  it('provides six distinct stereo arrangements with independent channels and stable seams', () => {
+    const melodies = new Set<string>()
+    const clips = new Set<string>()
+    for (const style of styles) {
+      const score = preset(style)
+      expect(
+        templateAudio(
+          '星を集める宇宙ゲーム。BGMは' + styleNames[style] + '。動きのある立体効果音をつけて。',
+        ),
+      ).toEqual(score)
+      melodies.add(score.bgm!.melody)
+      const { bank } = checkAudio(score)
+      expect(bank.right?.length).toBe(bank.music?.length)
+      for (const pcm of Object.values(bank.effects)) {
+        const fingerprint = Array.from({ length: 55 }, (_, i) =>
+          pcm[Math.floor(((i + 1) * pcm.length) / 56)].toFixed(5),
+        )
+        clips.add(fingerprint.join())
+      }
+      let energy = 0
+      for (let i = 0; i < bank.music!.length; i++) energy += (bank.right![i] - bank.music![i]) ** 2
+      expect(Math.sqrt(energy / bank.right!.length)).toBeGreaterThan(0.007)
+      expect(measure(bank.right!, true).seam).toBeLessThan(0.05)
+    }
+    expect(melodies.size).toBe(6)
+    expect(clips.size).toBe(48)
+  })
+  it('uses known template gestures and collapses simultaneous chord tones into one event', () => {
+    expect(
+      remixTones('sky-cat', [
+        [570, 0.1],
+        [830, 0.1],
+        [780, 0.1],
+      ]),
+    ).toEqual(['jump', 'bounce', 'collect'])
+    expect(
+      remixTones('clock', [
+        [784, 0.1],
+        [1174, 0.1],
+        [164, 0.1],
+      ]),
+    ).toEqual(['collect', 'hit'])
+    expect(remixTones('beat-bunny', [[146, 0.06]])).toEqual(['action'])
+  })
+  it('retains v1 playback and limits every v2 sound design', () => {
+    const classic: AudioPlan = {
+      version: 1,
+      bgm: { voice: 'bell', bpm: 108, chords: 'D A', melody: 'D5 - E5 -', beat: '................' },
+      sfx: [{ name: 'hit', voice: 'noise', notes: 'D3', stepMs: 84 }],
+    }
+    const mono = checkAudio(classic)
+    expect(mono.bank.right).toBeUndefined()
+    expect(mono.bank.effects.hit).toBeDefined()
+    const signatures = new Set<string>()
+    for (const [i, voice] of timbres.entries()) {
+      const fx = {
+        ...cue,
+        voice,
+        motion: motions[i % motions.length],
+        stepMs: 150,
+        notes: 'D4 C5 F5 A5 E5 C6',
+      }
+      const pcm = checkAudio({ version: 2, bgm: null, sfx: [fx] }).bank.effects.collect!
+      expect(measure(pcm).seconds).toBeLessThanOrEqual(1.2)
+      signatures.add(pcm.slice(100, 109).join())
+    }
+    expect(signatures.size).toBe(timbres.length)
+    expect(isAudioPlan({ ...exampleAudio, version: 1 })).toBe(false)
+    expect(isAudioPlan({ ...classic, version: 2 })).toBe(false)
+    expect(isAudioPlan({ ...exampleAudio, sfx: [{ ...cue, motion: 'url' }] })).toBe(false)
   })
   it('rejects untrusted fields, invalid voices, overflow, duplicate cues, clipping and silent renders', () => {
     for (const item of [
@@ -146,7 +218,8 @@ describe('audio contract and sound generation', () => {
       expect(id).toBe('sky-cat')
       return original
     })
-    expect(draft.meta.audio).toEqual(exampleAudio)
+    const arcade = preset('arcade')
+    expect(draft.meta.audio).toEqual(arcade)
     const edited = await develop(
       { ...request, base: '7'.repeat(40), idea: 'BGMだけを消す' },
       async (id, sha) => {
@@ -155,7 +228,7 @@ describe('audio contract and sound generation', () => {
         return original
       },
     )
-    expect(edited.meta.audio).toEqual({ ...exampleAudio, bgm: null })
+    expect(edited.meta.audio).toEqual({ ...arcade, bgm: null })
     expect(edited.code).toBe(draft.code)
     const slower = await develop(
       { ...request, base: '7'.repeat(40), idea: 'BGMだけをゆっくり' },
@@ -173,7 +246,7 @@ describe('audio contract and sound generation', () => {
     expect(templateAudio('効果音なし', exampleAudio)).toEqual({ ...exampleAudio, sfx: [] })
     expect(templateAudio('BGMは消して', exampleAudio)).toEqual({ ...exampleAudio, bgm: null })
     expect(templateAudio('効果音だけをオフ', exampleAudio)).toEqual({ ...exampleAudio, sfx: [] })
-    expect(templateAudio('Bell music and sound effects')).toEqual(exampleAudio)
+    expect(templateAudio('Bell music and sound effects')?.bgm?.voice).toBe('bell')
     expect(templateAudio('Remove music', exampleAudio)).toEqual({ ...exampleAudio, bgm: null })
   })
 })

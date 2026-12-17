@@ -10,6 +10,7 @@ import {
   Folder,
   Gamepad2,
   Heart,
+  Headphones,
   Lightbulb,
   LoaderCircle,
   Music2,
@@ -25,6 +26,8 @@ import type { Genre, Listing, Project } from '../shared/model'
 import { api, go, humanError, load, newId, persist, remember, userGames } from './client'
 import type { CommonProps } from './client'
 import { ArcadeIcon, Avatar, Empty, Like, Modal, Star } from './ui'
+
+import SoundSamples from './SoundSamples'
 
 const examples = [
   '空を飛ぶネコが、雲を跳び移ってコインを集めるゲーム',
@@ -49,6 +52,11 @@ function Hero({ config, author, notify }: CommonProps) {
   const [idea, setIdea] = useState(() => load('prompt', ''))
   const [pending, setPending] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [samples, setSamples] = useState(() => location.hash === '#sound')
+  function closeSamples() {
+    setSamples(false)
+    if (location.hash === '#sound') history.replaceState(null, '', location.pathname + location.search)
+  }
   const [warn, setWarn] = useState(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const shuffle = useRef(Math.floor(Math.random() * examples.length))
@@ -135,6 +143,16 @@ function Hero({ config, author, notify }: CommonProps) {
                 <Dices size={19} />
                 おまかせ
               </button>
+              <button
+                className="dice sound-launch"
+                aria-label="サウンドを試す"
+                title="サウンドを試す"
+                onClick={() => setSamples(true)}
+                disabled={pending}
+              >
+                <Headphones size={18} />
+                <span>サウンド</span>
+              </button>
               <span className="limit">
                 {idea.length}
                 <span> / {maxIdea}</span>
@@ -166,6 +184,17 @@ function Hero({ config, author, notify }: CommonProps) {
           )}
         </div>
       </section>
+      {samples && (
+        <SoundSamples
+          idea={idea}
+          close={closeSamples}
+          ai={config.engine === 'ai'}
+          choose={(value) => {
+            change(value)
+            requestAnimationFrame(() => textarea.current?.focus())
+          }}
+        />
+      )}
       {confirm && (
         <Modal title="制作を開始しますか？" close={() => setConfirm(false)}>
           <p className="muted">

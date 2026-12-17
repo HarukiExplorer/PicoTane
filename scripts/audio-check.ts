@@ -20,6 +20,10 @@ export function measure(pcm: Float32Array, loop = false) {
 export function checkAudio(plan: AudioPlan) {
   const bank = renderAudio(plan)
   const music = bank.music ? measure(bank.music, true) : null
+  if (bank.right) {
+    const right = measure(bank.right, true)
+    if (right.seconds !== music?.seconds) throw Error('Unequal channel lengths')
+  }
   const effects = Object.entries(bank.effects)
   for (const [, clip] of effects) measure(clip)
   if (plan.sfx.length !== effects.length) throw Error('Missing effect')
@@ -36,6 +40,7 @@ export function checkAudio(plan: AudioPlan) {
       : 'no loop') +
     ', ' +
     effects.length +
-    ' effects'
+    ' effects' +
+    (bank.right ? ' (stereo)' : '')
   return { bank, report }
 }
