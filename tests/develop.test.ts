@@ -57,8 +57,26 @@ describe('generation', () => {
         .mockResolvedValueOnce(result({ ...sample, code: '/* 遊び方 */\n' + code }))
         .mockResolvedValueOnce(result({ ...sample, code: 'anotherCall();\n' + code })),
     )
-    expect((await develop(task, vi.fn())).code).toBe(code + '\n')
+    expect((await develop(task, vi.fn())).code).toBe(
+      'function createGame(api) {\n  return function tick(dt) {}\n}\n',
+    )
     await expect(develop(task, vi.fn())).rejects.toThrow()
+  })
+  it('expands compact AI output for review and preserves valid games near the size limit', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+    const compact =
+      'function createGame(api){let points=0;return dt=>{points+=dt;api.score(Math.floor(points))}}'
+    const large = 'function createGame(api){return dt=>{' + 'api.score(0);'.repeat(3000) + '}}'
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(result({ ...sample, code: compact }))
+        .mockResolvedValueOnce(result({ ...sample, code: large })),
+    )
+    const game = await develop(task, vi.fn())
+    expect(game.code).toContain('\n    points += dt\n    api.score(Math.floor(points))\n')
+    expect((await develop(task, vi.fn())).code).toBe(large + '\n')
   })
   it('reports only usage counters, including charges for incomplete generations', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')

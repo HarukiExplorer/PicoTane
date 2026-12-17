@@ -48,7 +48,8 @@ function previewBody(task: BuildRequest, sha: string, origin: string) {
     '',
     '- 試遊対象のコミット `' + sha + '`',
     '- 制作方法は' + (task.engine === 'ai' ? 'AI生成' : 'テンプレート試作') + 'です。',
-    '- 操作や内容と3ファイルの差分を確認し、問題がなければApproveしてください。',
+    '- 操作や内容と3ファイルの差分を確認してください。検査が実行許可待ちの場合は、内容を確認して「Approve workflows to run」を選択します。',
+    '- 必須チェックの成功後、ゲームを公開するにはコード所有者が最新の版をApproveしてください。',
     '- 承認と必須チェックの後、mainに入った作品が公開されます。',
     '<!-- picotane:end -->',
   ].join('\n')
@@ -163,11 +164,17 @@ export async function enableReviewedMerge(api: WriteApi, pr: PullResponse) {
       type: string
       parameters?: {
         require_code_owner_review?: boolean
+        dismiss_stale_reviews_on_push?: boolean
         required_status_checks?: Array<{ context: string }>
       }
     }>
   >('rules/branches/main')
-  const reviewed = rules.some((r) => r.type === 'pull_request' && r.parameters?.require_code_owner_review)
+  const reviewed = rules.some(
+    (r) =>
+      r.type === 'pull_request' &&
+      r.parameters?.require_code_owner_review &&
+      r.parameters.dismiss_stale_reviews_on_push,
+  )
   const checked = rules.some(
     (r) =>
       r.type === 'required_status_checks' &&
@@ -175,15 +182,60 @@ export async function enableReviewedMerge(api: WriteApi, pr: PullResponse) {
   )
   if (!reviewed || !checked) return false
   const variables = { id: pr.node_id, sha: pr.head.sha }
-  const state = await api<{
-    data?: { node?: { reviewDecision?: string; autoMergeRequest?: { enabledAt: string } } }
-  }>('graphql', 'POST', {
-    query:
-      'query Review($id: ID!) { node(id:$id) { ... on PullRequest { reviewDecision autoMergeRequest { enabledAt } } } }',
-    variables: { id: pr.node_id },
-  })
-  if (state.data?.node?.autoMergeRequest) return true
-  if (!['REVIEW_REQUIRED', 'APPROVED'].includes(state.data?.node?.reviewDecision || '')) return false
+  const readState = () =>
+    api<{
+      errors?: unknown[]
+      data?: {
+        node?: {
+          headRefOid: string
+          mergeStateStatus: string
+          reviewDecision: string | null
+          viewerCanEnableAutoMerge: boolean
+          autoMergeRequest?: { enabledAt: string } | null
+          reviewRequests?: {
+            nodes?: { asCodeOwner: boolean; requestedReviewer?: { login?: string } | null }[]
+          }
+        }
+      }
+    }>('graphql', 'POST', {
+      query: `query Review($id: ID!) {
+      node(id: $id) {
+        ... on PullRequest {
+          headRefOid mergeStateStatus reviewDecision viewerCanEnableAutoMerge
+          autoMergeRequest { enabledAt }
+          reviewRequests(first: 20) {
+            nodes { asCodeOwner requestedReviewer { ... on User { login } } }
+          }
+        }
+      }
+    }`,
+      variables: { id: pr.node_id },
+    })
+  let state = await readState()
+  // The first query after a push can start GitHub's mergeability computation.
+  // Retry only the read on this exact commit. Never retry the mutation.
+  for (const delay of [1000, 2000, 4000]) {
+    const current = state.data?.node
+    if (state.errors?.length || current?.headRefOid !== pr.head.sha) return false
+    if (current.autoMergeRequest || current.mergeStateStatus !== 'UNKNOWN') break
+    await new Promise((resolve) => setTimeout(resolve, delay))
+    state = await readState()
+  }
+  const node = state.data?.node
+  if (state.errors?.length || !node || node.headRefOid !== pr.head.sha) return false
+  if (node.autoMergeRequest) return true
+  if (node.mergeStateStatus === 'UNKNOWN') return false
+  if (!node.viewerCanEnableAutoMerge) return false
+  // GitHub may leave reviewDecision null when only the path-based CODEOWNERS
+  // rule applies. Require a blocking review request for the actual human owner.
+  const pendingOwner =
+    node.reviewDecision === null &&
+    node.mergeStateStatus === 'BLOCKED' &&
+    node.reviewRequests?.nodes?.some(
+      (r) => r.asCodeOwner && r.requestedReviewer?.login === gamesRepo.split('/')[0],
+    )
+  if (!pendingOwner && node.reviewDecision !== 'REVIEW_REQUIRED' && node.reviewDecision !== 'APPROVED')
+    return false
   const result = await api<{
     data?: { enablePullRequestAutoMerge?: { pullRequest?: { number: number } } }
   }>('graphql', 'POST', {

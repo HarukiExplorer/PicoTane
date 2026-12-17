@@ -65,16 +65,21 @@ export async function startGameRun(api: GitRequest, request: BuildRequest, check
   return String(result.workflow_run_id)
 }
 
-export async function readGameRun(api: GitRequest, run: string, task: string): Promise<Run> {
+export async function readGameRun(api: GitRequest, run: string, task: string): Promise<Run | null> {
   if (!/^\d+$/.test(run)) throw new Error('Invalid Actions run id')
   const info = await api<Run>('actions/runs/' + run)
   if (
     String(info.id) !== run ||
     info.event !== 'workflow_dispatch' ||
-    info.display_title !== 'PicoTane / ' + task ||
     info.head_branch !== 'main' ||
     info.path !== '.github/workflows/generate.yml'
   )
+    throw new ApiError(409, '制作依頼と実行結果が一致しません。')
+  // Immediately after dispatch, GitHub briefly reports the workflow name before
+  // resolving run-name. Do not consume job data until the task ID is present.
+  if (info.status === 'queued' && info.conclusion === null && info.display_title === 'Make a game')
+    return null
+  if (info.display_title !== 'PicoTane / ' + task)
     throw new ApiError(409, '制作依頼と実行結果が一致しません。')
   return info
 }
@@ -202,6 +207,7 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
       if (isActive(project.status)) {
         if (!run || !/^\d+$/.test(run)) return { status: 'failed', error: '実行IDが見つかりません。' }
         const info = await readGameRun(api, run, request.task)
+        if (!info) return { status: 'queued' }
         if (info.status !== 'completed') {
           if (info.status !== 'in_progress') return { status: 'queued' }
           const { jobs } = await api<{

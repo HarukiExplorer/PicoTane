@@ -66,6 +66,8 @@ export async function playtest(browser: Browser, source: string): Promise<Buffer
           colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
         return { webp: copy.toDataURL('image/webp', 0.86), colors: colors.size }
       })
+    // Capture the opening scene before synthetic play can spend lives or end a round.
+    await page.waitForTimeout(300)
     const start = await grab()
     await page.mouse.click(367, 255)
     await page.keyboard.press('Space')
@@ -81,7 +83,8 @@ export async function playtest(browser: Browser, source: string): Promise<Buffer
       throw new Error('Game failed during input')
     if (second.colors < 3 || second.webp === start.webp)
       throw new Error('Empty canvas or no visible response')
-    const data = Buffer.from(second.webp.split(',')[1], 'base64')
+    const cover = start.colors >= 3 ? start : second
+    const data = Buffer.from(cover.webp.split(',')[1], 'base64')
     if (!data.length || data.length > maxCoverBytes || data.toString('ascii', 8, 12) !== 'WEBP')
       throw new Error('Cover exceeds size limit')
     return data
