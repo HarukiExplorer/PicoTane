@@ -31,6 +31,35 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('generation', () => {
+  it.each([undefined, '', '  '])(
+    'defaults new games and revisions to Astra for OPENAI_MODEL=%j',
+    async (model) => {
+      vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+      vi.stubEnv('OPENAI_MODEL', model)
+      const post = vi.fn().mockResolvedValueOnce(result(sample)).mockResolvedValueOnce(result(sample))
+      vi.stubGlobal('fetch', post)
+      await develop(task, vi.fn())
+      await develop({ ...task, base: 'a'.repeat(40) }, async () => previous)
+      expect(post).toHaveBeenCalledTimes(2)
+      for (const [, init] of post.mock.calls) {
+        expect(JSON.parse(init.body)).toMatchObject({
+          model: 'gpt-6.3-astra',
+          store: false,
+          max_output_tokens: 11000,
+          text: { format: { type: 'json_schema', strict: true } },
+        })
+      }
+    },
+  )
+  it('honors the server model override and does not retry a rejected request on another model', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+    vi.stubEnv('OPENAI_MODEL', ' gpt-6.2-sol ')
+    const post = vi.fn().mockResolvedValue(new Response('', { status: 403 }))
+    vi.stubGlobal('fetch', post)
+    await expect(develop(task, vi.fn())).rejects.toThrow('HTTP 403')
+    expect(post).toHaveBeenCalledOnce()
+    expect(JSON.parse(post.mock.calls[0][1].body).model).toBe('gpt-6.2-sol')
+  })
   it('uses a structured AI response and supplies the exact prior code for an edit', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
     const post = vi.fn().mockResolvedValue(result(sample))
@@ -78,7 +107,7 @@ describe('generation', () => {
     expect(game.code).toContain('\n    points += dt\n    api.score(Math.floor(points))\n')
     expect((await develop(task, vi.fn())).code).toBe(large + '\n')
   })
-  it('reports only usage counters, including charges for incomplete generations', async () => {
+  it('reports a safe model ID and token counts, including incomplete generations', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
     const usage = {
       input_tokens: 1500,
@@ -90,14 +119,18 @@ describe('generation', () => {
       'fetch',
       vi
         .fn()
-        .mockResolvedValueOnce(Response.json({ ...(await result(sample).json()), usage }))
-        .mockResolvedValueOnce(Response.json({ status: 'incomplete', usage })),
+        .mockResolvedValueOnce(
+          Response.json({ ...(await result(sample).json()), usage, model: 'gpt-6.3-astra' }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({ status: 'incomplete', usage, model: 'gpt-test\n::warning::invalid' }),
+        ),
     )
     const report = vi.fn()
     await develop(task, vi.fn(), report)
     await expect(develop(task, vi.fn(), report)).rejects.toThrow()
     const counts = { input: 1500, cached: 1024, output: 820 }
-    expect(report.mock.calls).toEqual([[counts], [counts]])
+    expect(report.mock.calls).toEqual([[{ ...counts, model: 'gpt-6.3-astra' }], [counts]])
   })
   it('does not trust malformed token counts or fail a valid game when usage is unavailable', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')

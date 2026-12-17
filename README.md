@@ -50,9 +50,9 @@ Both GitHub modes use port 5174. Stop the current server before switching betwee
 - To build a game **locally**, copy [`.env.example`](.env.example) to `.env.local`, set `OPENAI_API_KEY`, and run `npm run dev:ai`.
 - To build a game **in GitHub Actions**, [connect to GitHub](#connect-to-github), add `OPENAI_API_KEY` to the [Actions secrets for PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games/settings/secrets/actions), and run `npm run dev:github-ai` from the platform repository.
 
-PicoTane uses [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) by default. Set `OPENAI_MODEL` to use another model that supports [Structured Outputs in the Responses API](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses).
+PicoTane uses [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) (`gpt-6.3-astra`) for new AI games and revisions. Leave `OPENAI_MODEL` unset or blank to use this default. To select another model that supports [Structured Outputs in the Responses API](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses), set `OPENAI_MODEL` in `.env.local` for local AI or in the [PicoTane-Games Actions variables](https://github.com/HarukiExplorer/PicoTane-Games/settings/variables/actions) for GitHub builds.
 
-AI mode sends your prompt and, for revisions, the source code of the previous version to the model. API charges may apply. If generation fails, PicoTane displays an error and lets you retry.
+AI mode sends your prompt and, for revisions, the source code of the previous version to the model. API charges may apply, including on retries. Check the model and token counts in the Actions run summary. If generation fails, PicoTane lets you retry explicitly. It never switches models or substitutes a template automatically.
 
 ### Connect to GitHub
 
