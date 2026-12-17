@@ -7,7 +7,7 @@ import {
   previewPath,
   shaPattern,
 } from '../shared/model.ts'
-import { metaSchema, validateCode } from '../shared/validation.ts'
+import { metaSchema, serializeMeta, validateCode } from '../shared/validation.ts'
 
 export type GitMethod = 'GET' | 'POST' | 'PATCH'
 export type WriteApi = <T>(path: string, method?: GitMethod, body?: unknown) => Promise<T>
@@ -34,8 +34,18 @@ function previewOrigin(origin: string) {
   return url.origin
 }
 
-function previewBody(task: BuildRequest, sha: string, origin: string) {
+function previewBody(task: BuildRequest, sha: string, origin: string, audio: Draft['meta']['audio']) {
   const local = origin === 'http://127.0.0.1:5174'
+  const soundtrack =
+    audio && (audio.bgm || audio.sfx.length)
+      ? [
+          '- ' +
+            (audio.bgm ? 'BGM ' + audio.bgm.bpm + ' BPM' : 'BGMなし') +
+            '、効果音' +
+            audio.sfx.length +
+            '種類。プレイ前に「音量調整」から試聴できます。',
+        ]
+      : []
   return [
     '<!-- picotane:start -->',
     '## PicoTane',
@@ -48,6 +58,7 @@ function previewBody(task: BuildRequest, sha: string, origin: string) {
     '',
     '- 試遊対象のコミット `' + sha + '`',
     '- 制作方法は' + (task.engine === 'ai' ? 'AI生成' : 'テンプレート試作') + 'です。',
+    ...soundtrack,
     '- 操作や内容と3ファイルの差分を確認してください。検査が実行許可待ちの場合は、内容を確認して「Approve workflows to run」を選択します。',
     '- 必須チェックの成功後、ゲームを公開するにはコード所有者が最新の版をApproveしてください。',
     '- 承認と必須チェックの後、mainに入った作品が公開されます。',
@@ -57,6 +68,7 @@ function previewBody(task: BuildRequest, sha: string, origin: string) {
 
 export function validateBundle(task: BuildRequest, draft: Draft, cover: Buffer) {
   const meta = metaSchema.parse(draft.meta)
+  const metadata = serializeMeta(meta)
   if (
     meta.author.name !== task.author.name ||
     meta.author.avatar !== task.author.avatar ||
@@ -74,6 +86,7 @@ export function validateBundle(task: BuildRequest, draft: Draft, cover: Buffer) 
     cover.readUInt32LE(16) + 20 > cover.length
   )
     throw new Error('Invalid game cover')
+  return metadata
 }
 
 // Git's object API provides an atomic three-file commit. No checkout or execution of the game branch.
@@ -84,7 +97,7 @@ export async function publishBranch(
   cover: Buffer,
   origin: string,
 ) {
-  validateBundle(task, draft, cover)
+  const metadata = validateBundle(task, draft, cover)
   const site = previewOrigin(origin)
   const branch = branchFor(task.id)
   const head = gamesRepo.split('/')[0] + ':' + branch
@@ -119,7 +132,7 @@ export async function publishBranch(
       base_tree: commit.tree.sha,
       tree: [
         { ...file, path: branch + '/game.js', content: draft.code },
-        { ...file, path: branch + '/game.json', content: JSON.stringify(draft.meta, null, 2) + '\n' },
+        { ...file, path: branch + '/game.json', content: metadata },
         { ...file, path: branch + '/cover.webp', sha: image.sha },
       ],
     })
@@ -134,7 +147,7 @@ export async function publishBranch(
     else await api('git/refs', 'POST', { sha, ref: 'refs/heads/' + branch })
   }
   if (!sha || !shaPattern.test(sha)) throw new Error('No commit was saved')
-  const summary = previewBody(task, sha, site)
+  const summary = previewBody(task, sha, site, draft.meta.audio)
   const old = pull?.body || ''
   const markerBlock = /<!-- picotane:start -->[\s\S]*?<!-- picotane:end -->/
   const body = markerBlock.test(old)

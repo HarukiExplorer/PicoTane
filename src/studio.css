@@ -158,6 +158,8 @@
   align-items: start;
 }
 .player {
+  display: flex;
+  flex-direction: column;
   position: relative;
   background: #171822;
   border: 1px solid #30313d;
@@ -258,6 +260,75 @@
 }
 .best svg {
   color: #ffce67;
+}
+.mix-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+  gap: 0 24px;
+  width: 100%;
+  padding: 8px 16px 12px;
+  border-top: 1px solid #30313d;
+  background: #1b1c29;
+}
+.auditions {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.auditions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #414253;
+  border-radius: 10px;
+  color: #f1f1fa;
+  background: #242534;
+}
+.auditions button:hover,
+.auditions button[aria-pressed='true'] {
+  color: #bbff68;
+  border-color: #8bb957;
+  background: #263122;
+}
+.full-player .mix-panel,
+.player:fullscreen .mix-panel {
+  position: absolute;
+  bottom: 58px;
+  right: 10px;
+  max-height: 65dvh;
+  overflow: auto;
+  width: min(400px, calc(100% - 20px));
+  border: 1px solid #424352;
+  border-radius: 14px;
+  box-shadow: 0 8px 24px #03040c55;
+}
+.mix-panel label {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 38px;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  font-size: 13px;
+}
+.mix-panel input {
+  cursor: pointer;
+  width: 100%;
+  accent-color: #bbff68;
+}
+.mix-panel output {
+  color: #c0c1ce;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.player-buttons .square[aria-expanded='true'] {
+  color: #bbff68;
+  background: #283124;
 }
 .player-buttons {
   gap: 4px;
@@ -566,10 +637,20 @@
   .best {
     padding-left: 8px;
   }
+  .score {
+    flex-wrap: wrap;
+    line-height: 1.15;
+  }
+  @media (max-width: 425px) {
+    .controls .best {
+      display: none;
+    }
+  }
   .score b {
     font-size: 15px;
   }
   .player-buttons {
+    flex-shrink: 0;
     gap: 1px;
   }
   .player-buttons .square {

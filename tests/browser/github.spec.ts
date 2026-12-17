@@ -172,7 +172,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
 
   await page.goto('/')
   await expect(page.getByText(/GitHub連携版/)).toBeVisible()
-  await page.getByLabel('ゲームのアイデア').fill('「青空ゼリー」パズルゲーム')
+  await page.getByLabel('ゲームのアイデア').fill('「青空ゼリー」パズルゲームにBGMと効果音をつけて')
   const create = page.getByRole('button', { name: 'ゲームをつくる', exact: true })
   await create.click()
   await expect(page.getByRole('dialog')).toContainText('公開リポジトリ')
@@ -182,6 +182,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await page.getByRole('button', { name: '制作を開始' }).click()
   await page.waitForURL('**/preview/**')
   const first = page.url()
+  expect(current!.body).toContain('BGM 108 BPM、効果音4種類')
   await expect(page.getByRole('link', { name: 'PR #42' })).toHaveAttribute(
     'href',
     'https://github.com/' + gamesRepo + '/pull/42',
@@ -189,7 +190,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await expect(page.getByRole('button', { name: '承認して公開' })).toHaveCount(0)
   await page.getByRole('button', { name: 'プレイする' }).click()
   await expect(page.getByRole('button', { name: '一時停止', exact: true })).toBeEnabled()
-  await page.getByLabel('変更したいところはありますか？').fill('「夕焼けゼリー」もっと速く')
+  await page.getByLabel('変更したいところはありますか？').fill('「夕焼けゼリー」もっと速く。BGMは消して')
   await page.getByRole('button', { name: '修正して試遊' }).click()
   await page.getByRole('button', { name: '修正を開始' }).click()
   await expect(page.getByRole('heading', { name: 'GitHubへの保存に失敗しました' })).toBeVisible()
@@ -199,6 +200,12 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await expect(page.getByRole('heading', { name: '夕焼けゼリー' })).toBeVisible()
   expect(submissions).toBe(2)
   expect(savedAgain).toBe(1)
+  const [firstPlan, secondPlan] = [...versions.values()].map(({ draft }) => draft.meta.audio)
+  expect(firstPlan?.bgm?.voice).toBe('bell')
+  expect(secondPlan?.bgm).toBeNull()
+  expect(current!.body).toContain('BGMなし、効果音4種類')
+  expect(current!.body).not.toContain('BGM 108 BPM')
+  expect(secondPlan?.sfx).toEqual(firstPlan?.sfx)
   await expect(page.getByRole('link', { name: 'PR #42' })).toBeVisible()
   const latest = page.url()
   expect(latest).not.toBe(first)
@@ -210,6 +217,8 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   expect(await library.list()).toHaveLength(0)
   await page.goto(first)
   await expect(page.getByRole('heading', { name: '青空ゼリー' })).toBeVisible()
+  await page.getByRole('button', { name: '音量調整' }).click()
+  await expect(page.getByRole('button', { name: 'BGMを試聴' })).toBeVisible()
   await expect(page.getByRole('button', { name: '修正して試遊' })).toHaveCount(0)
   main = merged
   Object.assign(current!, { state: 'closed', merged_at: new Date(Date.now() + 1000).toISOString() })
@@ -218,5 +227,8 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await page.getByRole('button', { name: '公開版で遊ぶ' }).click()
   await expect(page).toHaveURL(new RegExp('/play/' + job!.id + '$'))
   await expect(page.getByRole('heading', { name: '夕焼けゼリー' })).toBeVisible()
+  await page.getByRole('button', { name: '音量調整' }).click()
+  await expect(page.getByRole('button', { name: 'BGMを試聴' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '取得の効果音を試聴' })).toBeVisible()
   expect((await library.list()).map((g) => g.revision)).toEqual([merged])
 })

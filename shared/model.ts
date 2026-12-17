@@ -1,3 +1,5 @@
+import type { AudioPlan } from './audio.ts'
+
 export const genres = {
   action: 'アクション',
   puzzle: 'パズル',
@@ -30,6 +32,7 @@ export interface GameMeta {
   genre: Genre
   description: string
   controls: string
+  audio?: AudioPlan
   author: Author
   createdAt: string
 }

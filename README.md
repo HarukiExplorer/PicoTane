@@ -34,6 +34,14 @@ The interface is in Japanese. The steps below include the labels you'll see on s
 
 Use the profile icon in the upper right to change your display name before creating a game. Templates recognize genre, difficulty, and a few color preferences. Put a title in double quotes to name your game.
 
+### Add music and sound effects
+
+Try `A jelly puzzle with bell music and sound effects` or `ゼリーをつなぐパズル。ベルのBGMと効果音をつけて`. Open **Audio settings** (`音量調整`, the sliders under the game) before pressing Play. Select **Preview music** (`BGMを試聴`) or an effect to hear it. Music and effects have separate volume controls.
+
+Templates use a built-in score. In AI mode, the same model response contains the game's code, original score and named effects. Revisions include the previous score. This uses additional text tokens in the existing request, with no separate audio service or key. The browser synthesizes sound locally from the optional `audio` field in `game.json`. Old games can still use `api.sound`.
+
+Run `npm run audio:preview` to export the example loop, effects and a short mix to `.tmp/audio/`. Pass a local game file with `npm run audio:preview -- path/to/game.json` to render that game's score without running its JavaScript. See the [audio format, playback and checks](docs/audio.md) (in Japanese).
+
 ## Choose a mode
 
 | Command                 | Port | How the game is built            | Where changes go     |
@@ -52,7 +60,7 @@ Both GitHub modes use port 5174. Stop the current server before switching betwee
 
 PicoTane uses [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) (`gpt-6.3-astra`) for new AI games and revisions. Leave `OPENAI_MODEL` unset or blank to use this default. To select another model that supports [Structured Outputs in the Responses API](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses), set `OPENAI_MODEL` in `.env.local` for local AI or in the [PicoTane-Games Actions variables](https://github.com/HarukiExplorer/PicoTane-Games/settings/variables/actions) for GitHub builds.
 
-AI mode sends your prompt and, for revisions, the source code of the previous version to the model. API charges may apply, including on retries. Check the model and token counts in the Actions run summary. If generation fails, PicoTane lets you retry explicitly. It never switches models or substitutes a template automatically.
+AI mode sends your prompt and, for revisions, the previous title, source code and score to the model. API charges may apply, including on retries. Check the model and token counts in the Actions run summary. If generation fails, PicoTane lets you retry explicitly. It never switches models or substitutes a template automatically.
 
 ### Connect to GitHub
 
@@ -63,7 +71,7 @@ npm run github:check
 npm run dev:github
 ```
 
-`npm run github:check` builds a game from a template and playtests it in a browser on GitHub Actions. The run appears in the Actions history. It uses no AI and creates no branch or pull request. `npm run dev:github` starts [PicoTane on port 5174](http://127.0.0.1:5174/).
+`npm run github:check` builds a template game with music and effects, validates the audio and playtests the game in a browser on GitHub Actions. The run appears in the Actions history. It uses no AI and creates no branch or pull request. `npm run dev:github` starts [PicoTane on port 5174](http://127.0.0.1:5174/).
 
 **Confirming a submission in either GitHub mode creates or updates a public pull request.** GitHub Actions receives your prompt. Your display name, game code, metadata, and cover image are public. Keep personal information and secrets out of your prompt.
 

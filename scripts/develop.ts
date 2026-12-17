@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { audioFormat, audioInstructions, templateAudio } from './audio-plan.ts'
 import { genres, maxCodeBytes } from '../shared/model.ts'
 import { detailsSchema, metaSchema, validateCode } from '../shared/validation.ts'
 import type { BuildRequest, Draft } from '../server/contract.ts'
@@ -7,7 +8,7 @@ export type ReadGame = (id: string, revision: string | null) => Promise<Draft>
 
 const patterns: [string, RegExp][] = [
   ['ocean-memory', /記憶|神経衰弱|めく|海底|魚|カード|memory|ocean/i],
-  ['beat-bunny', /リズム|ビート|音楽|うさぎ|音ゲ|music|rhythm|beat/i],
+  ['beat-bunny', /リズム|ビート|うさぎ|音ゲ|rhythm|beat/i],
   ['neon-drive', /カート|レース|車|ドライブ|サーキット|カーレース|疾走|race|drive|car\b/i],
   ['jelly-pop', /ゼリー|パズル|つな[がげ]|ブロック|消す|連鎖|puzzle|match/i],
   ['berry-basket', /くだもの|果物|フルーツ|りんご|いちご|キャッチ|降って|バスケット|fruit|catch/i],
@@ -19,11 +20,21 @@ const patterns: [string, RegExp][] = [
 // Deterministic offline mode. The UI identifies these as template builds.
 async function fromTemplate(task: BuildRequest, read: ReadGame, previous?: Draft): Promise<Draft> {
   const original = previous?.code.match(/\/\* template:([a-z-]+) speed:([0-9.]+) hue:(-?\d+) \*\//)
-  const id = patterns.find(([, pattern]) => pattern.test(task.idea))?.[0] || original?.[1] || 'star-diver'
+  // An edit to music tempo should not change gameplay speed or select another template.
+  const gameIdea = task.idea
+    .replace(
+      /(?:BGM|音楽|曲|効果音|SE|SFX)\s*(?:だけ)?[をは]?\s*(?:もっと)?(?:消す|速く|遅く|ゆっくり)/gi,
+      '',
+    )
+    .replace(/(?:ゆっくり|速い|遅い|slow|fast)(?:した|な|の)?\s*(?:BGM|音楽|曲|music)/gi, '')
+  const id =
+    patterns.find(([, pattern]) => pattern.test(gameIdea))?.[0] ||
+    original?.[1] ||
+    (/音楽|music/i.test(gameIdea) ? 'beat-bunny' : 'star-diver')
   const base = await read(id, null)
-  const speed = /ゆっくり|かんたん|簡単|遅[くい]|やさし|slow|easy/i.test(task.idea)
+  const speed = /ゆっくり|かんたん|簡単|遅[くい]|やさし|slow|easy/i.test(gameIdea)
     ? 0.72
-    : /難し|速[くい]|スピード|高速|hard|fast/i.test(task.idea)
+    : /難し|速[くい]|スピード|高速|hard|fast/i.test(gameIdea)
       ? 1.32
       : Number(original?.[2] || 1)
   const hue = /青|ブルー|夜|blue/i.test(task.idea)
@@ -44,10 +55,16 @@ async function fromTemplate(task: BuildRequest, read: ReadGame, previous?: Draft
     requested ||
     previous?.meta.title ||
     (subject.length > 0 && subject.length <= 20 ? subject : base.meta.title + '＋')
+  const audio = templateAudio(task.idea, previous?.meta.audio)
+  const soundAdapter = !audio
+    ? 'api'
+    : audio.sfx.length
+      ? "{ ...api, sound: hz => api.sfx(hz < 300 ? 'hit' : 'collect') }"
+      : '{ ...api, sound: () => {} }'
   const code = [
     'function createGame(api) {',
     '  /* template:' + id + ' speed:' + speed + ' hue:' + hue + ' */',
-    '  const run = (' + base.code.trim() + ')(api)',
+    '  const run = (' + base.code.trim() + ')(' + soundAdapter + ')',
     '  return function tick(dt) {',
     '    api.ctx.filter = "hue-rotate(' + hue + 'deg)"',
     '    run(dt * ' + speed + ')',
@@ -62,6 +79,7 @@ async function fromTemplate(task: BuildRequest, read: ReadGame, previous?: Draft
     code: validateCode(code),
     meta: metaSchema.parse({
       ...base.meta,
+      ...(audio ? { audio } : {}),
       title,
       description,
       author: task.author,
@@ -83,6 +101,7 @@ const instructions = [
   'Compose layered, illustrated scenery with clear contrast. Align visible targets, moving indicators and hit tests. Make controls legible on phones. Avoid font-specific symbols and redundant instructions on the playfield. Give feedback for hits and misses.',
   'api.input is mutated every frame. input.x and input.y are pointer coordinates. input.down is held, input.tap is the first frame of a tap. input.keys.ArrowLeft and input.keys.Space etc are held, input.pressed.ArrowLeft etc are rising edges. Support touch as well as keyboard. P, Escape are reserved.',
   'api.score(integer) sets points, api.end(booleanWon) ends play, api.sound(hertz, seconds) plays a short tone. The host supplies restart, pause, mute and high scores.',
+  audioInstructions,
   'For a revision, apply the requested change to the previous game and preserve unrelated gameplay. Return the full updated source. Use meaningful names and readable, unminified code under 14 KB.',
 ].join('\n')
 
@@ -93,17 +112,18 @@ const gameFormat = {
   schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['title', 'genre', 'description', 'controls', 'code'],
+    required: ['title', 'genre', 'description', 'controls', 'audio', 'code'],
     properties: {
       title: { type: 'string' },
       genre: { type: 'string', enum: Object.keys(genres) },
       description: { type: 'string' },
       controls: { type: 'string' },
+      audio: audioFormat,
       code: { type: 'string' },
     },
   },
 }
-const resultSchema = detailsSchema.extend({ code: z.string() })
+const resultSchema = detailsSchema.extend({ audio: detailsSchema.shape.audio.unwrap(), code: z.string() })
 
 const tokenCount = z.int().nonnegative()
 const usageSchema = z
@@ -145,7 +165,9 @@ async function fromAi(task: BuildRequest, previous?: Draft, report?: ReportUsage
       instructions,
       input: JSON.stringify({
         idea: task.idea,
-        previous: previous ? { title: previous.meta.title, code: previous.code } : null,
+        previous: previous
+          ? { title: previous.meta.title, code: previous.code, audio: previous.meta.audio ?? null }
+          : null,
       }),
       store: false,
       max_output_tokens: 11000,
