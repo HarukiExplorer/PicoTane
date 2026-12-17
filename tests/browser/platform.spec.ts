@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { Listing } from '../../shared/model'
+import { waitForLocalPreview } from './preview'
 
 async function catalog(page: Page) {
   return (await (await page.request.get('/api/catalog')).json()) as Listing[]
@@ -70,7 +71,7 @@ test('unapproved revisions stay off main, playtest links remain immutable and an
   await page.waitForURL('**/projects/*')
   const id = page.url().split('/').at(-1)!
   await page.reload()
-  await page.waitForURL('**/preview/**', { timeout: 30000 })
+  await waitForLocalPreview(page)
   const url = page.url()
   const sha = url.split('/').at(-1)!
   expect(sha).toMatch(/^[a-f0-9]{40}$/)
@@ -93,7 +94,7 @@ test('unapproved revisions stay off main, playtest links remain immutable and an
   await page.getByRole('button', { name: '修正して試遊' }).click()
   await page.getByRole('button', { name: '修正を開始' }).click()
   await page.waitForURL('**/projects/*')
-  await page.waitForURL('**/preview/**', { timeout: 30000 })
+  await waitForLocalPreview(page)
   const latest = page.url()
   expect(latest).not.toBe(url)
   await expect(page.getByRole('heading', { name: 'きらきら飛行２' })).toBeVisible()

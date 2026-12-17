@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { exampleAudio } from '../../scripts/audio-plan'
 import { playtest } from '../../scripts/playtest'
 import { renderAudio } from '../../shared/synth'
+import { waitForLocalPreview } from './preview'
 
 declare global {
   interface Window {
@@ -60,7 +61,8 @@ test('a local score plays in the trusted mixer with independent volumes and tran
     .getByLabel('ゲームのアイデア')
     .fill('「夜空のゼリー」ゼリーをつなぐパズル。BGMと効果音をつけて')
   await button('ゲームをつくる').click()
-  await page.waitForURL('**/preview/**', { timeout: 30000 })
+  await page.waitForURL('**/projects/*')
+  await waitForLocalPreview(page)
   const [, , id, sha] = new URL(page.url()).pathname.split('/')
   const meta = await (await page.request.get('/api/preview/' + id + '/' + sha)).json()
   expect(meta.audio).toEqual(exampleAudio)

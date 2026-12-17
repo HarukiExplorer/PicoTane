@@ -196,6 +196,27 @@ export async function localLibrary(folder: string, engine: BuildRequest['engine'
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : ''
+      if (process.env.CI && engine === 'template') {
+        // Never print prompts, generated code, access keys or raw command output.
+        const stage = activeJobs.get(task.task)?.status
+        const known = [
+          'Game did not start in isolated player',
+          'Game failed during input',
+          'The game requested a missing or invalid sound effect',
+          'Empty canvas or no visible response',
+          'Cover exceeds size limit',
+          'Invalid audio plan',
+          'Discontinuous audio loop',
+          'Silent, overloaded or overlong audio',
+          'Game metadata exceeds 4 KiB',
+        ]
+        const reason = known.includes(message)
+          ? message
+          : error instanceof Error
+            ? error.name
+            : 'Unknown error'
+        console.warn('Offline playtest failed at ' + stage + ' (' + reason + ')')
+      }
       const failed = message.includes('OPENAI_API_KEY')
         ? 'OPENAI_API_KEY が未設定です。'
         : message.includes('Generation service')
