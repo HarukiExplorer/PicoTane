@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { genres } from '../shared/model.ts'
+import { genres, maxCodeBytes } from '../shared/model.ts'
 import { detailsSchema, metaSchema, validateCode } from '../shared/validation.ts'
 import type { BuildRequest, Draft } from '../server/contract.ts'
 
@@ -78,9 +78,10 @@ const instructions = [
   'The code field must be a single strict JS function createGame(api) returning a synchronous function tick(dt). No surrounding markdown, imports or top-level expressions.',
   'Use only api, plain JavaScript and Math. No network, DOM, storage, eval, timers, promises, postMessage, worker globals, navigation or external resources.',
   'api.ctx is a Canvas 2D context, width 960 height 540. Redraw the full screen every tick. dt in seconds, <=0.05. Start immediately with gameplay. Include polished scenery, animation, clear readable shapes, escalating goals, score, win/lose state and responsive input.',
+  'Compose layered, illustrated scenery with clear contrast. Align visible targets, moving indicators and hit tests. Make controls legible on phones. Avoid font-specific symbols and redundant instructions on the playfield. Give feedback for hits and misses.',
   'api.input is mutated every frame. input.x and input.y are pointer coordinates. input.down is held, input.tap is the first frame of a tap. input.keys.ArrowLeft and input.keys.Space etc are held, input.pressed.ArrowLeft etc are rising edges. Support touch as well as keyboard. P, Escape are reserved.',
   'api.score(integer) sets points, api.end(booleanWon) ends play, api.sound(hertz, seconds) plays a short tone. The host supplies restart, pause, mute and high scores.',
-  'For a revision, apply the requested change to the previous game and preserve unrelated gameplay. Return the full updated source. Aim for less than 14 KB of readable code.',
+  'For a revision, apply the requested change to the previous game and preserve unrelated gameplay. Return the full updated source. Use meaningful names and readable, unminified code under 14 KB.',
 ].join('\n')
 
 const gameFormat = {
@@ -112,6 +113,21 @@ const usageSchema = z
   .refine((u) => u.input_tokens_details.cached_tokens <= u.input_tokens)
 
 type ReportUsage = (counts: { input: number; cached: number; output: number }) => void
+
+// Parse before formatting. Use only the bundled JavaScript parser, without
+// loading any project configuration or executing generated source in Node.
+async function reviewableSource(code: string) {
+  const source = validateCode(code.trim() + '\n', { stripPreamble: true })
+  const { format } = await import('prettier')
+  const formatted = await format(source, {
+    parser: 'babel',
+    embeddedLanguageFormatting: 'off',
+    printWidth: 100,
+    semi: false,
+    singleQuote: true,
+  })
+  return Buffer.byteLength(formatted) <= maxCodeBytes ? validateCode(formatted) : source
+}
 
 async function fromAi(task: BuildRequest, previous?: Draft, report?: ReportUsage): Promise<Draft> {
   const key = process.env.OPENAI_API_KEY
@@ -163,7 +179,7 @@ async function fromAi(task: BuildRequest, previous?: Draft, report?: ReportUsage
   if (!content) throw new Error('No game program was returned')
   const { code, ...details } = resultSchema.parse(JSON.parse(content))
   return {
-    code: validateCode(code.trim() + '\n', { stripPreamble: true }),
+    code: await reviewableSource(code),
     meta: metaSchema.parse({ ...details, author: task.author, createdAt: task.createdAt }),
   }
 }

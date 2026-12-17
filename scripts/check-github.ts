@@ -23,7 +23,7 @@ const started = Date.now()
 for (;;) {
   await wait(5000)
   const result = await readGameRun(api, run, request.task)
-  if (result.status === 'completed') {
+  if (result?.status === 'completed') {
     if (result.conclusion !== 'success') throw new Error('Playtest run ended with ' + result.conclusion)
     const { jobs } = await api<{
       jobs: Array<{ name: string; conclusion: string; steps: Array<{ name: string; conclusion: string }> }>

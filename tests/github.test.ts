@@ -82,6 +82,45 @@ describe('GitHub bridge', () => {
       inputs: { task: task.task, request: JSON.stringify(task), check_only: true },
     })
   })
+  it('waits for the assigned run title without re-dispatching or reading unverified jobs', async () => {
+    const pending = { ...run, status: 'queued', conclusion: null, display_title: 'Make a game' }
+    let named = false
+    const { api, source } = mock((path) => {
+      if (path === 'actions/runs/88')
+        return named ? { ...run, status: 'in_progress', conclusion: null } : pending
+      if (path === 'actions/runs/88/jobs' && named) return { jobs: [] }
+      throw new Error('Unexpected request')
+    })
+    expect(await source.check(project)).toEqual({ status: 'queued' })
+    expect(api).toHaveBeenCalledOnce()
+    named = true
+    expect(await source.check(project)).toEqual({ status: 'coding' })
+    expect(api.mock.calls.map(([path]) => path)).toEqual([
+      'actions/runs/88',
+      'actions/runs/88',
+      'actions/runs/88/jobs',
+    ])
+  })
+  it('only tolerates a temporary title for a matching queued run', async () => {
+    for (const patch of [
+      { status: 'in_progress' },
+      { status: 'completed', conclusion: 'success' },
+      { id: 999 },
+      { event: 'push' },
+      { head_branch: 'dev' },
+      { path: 'other.yml' },
+      { display_title: 'PicoTane / unrelated' },
+    ]) {
+      const { source } = mock(() => ({
+        ...run,
+        status: 'queued',
+        conclusion: null,
+        display_title: 'Make a game',
+        ...patch,
+      }))
+      await expect(source.check(project)).rejects.toThrow('制作依頼と実行結果が一致しません。')
+    }
+  })
   it('does not treat an unrelated or stale run as success', async () => {
     for (const patch of [
       { event: 'push' },
@@ -226,12 +265,101 @@ describe('PR creation', () => {
     const api = vi
       .fn()
       .mockResolvedValueOnce([
-        { type: 'pull_request', parameters: { require_code_owner_review: true } },
+        {
+          type: 'pull_request',
+          parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: true },
+        },
         { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } },
       ])
-      .mockResolvedValueOnce({ data: { node: { reviewDecision: null } } })
+      .mockResolvedValueOnce({
+        data: { node: { headRefOid: head, viewerCanEnableAutoMerge: true, reviewDecision: null } },
+      })
     await expect(enableReviewedMerge(api, pr)).resolves.toBe(false)
     expect(api).toHaveBeenCalledTimes(2)
+  })
+  it('checks the native owner request for a blocked PR when GitHub returns a null review decision', async () => {
+    const owner = { asCodeOwner: true, requestedReviewer: { login: gamesRepo.split('/')[0] } }
+    const state = {
+      headRefOid: head,
+      viewerCanEnableAutoMerge: true,
+      reviewDecision: null,
+      mergeStateStatus: 'BLOCKED',
+      reviewRequests: { nodes: [owner] },
+    }
+    const run = async (patch: object, stale = true) => {
+      const api = vi
+        .fn()
+        .mockResolvedValueOnce([
+          {
+            type: 'pull_request',
+            parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: stale },
+          },
+          {
+            type: 'required_status_checks',
+            parameters: { required_status_checks: [{ context: 'verify' }] },
+          },
+        ])
+        .mockResolvedValueOnce({ data: { node: { ...state, ...patch } } })
+        .mockResolvedValueOnce({
+          data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } },
+        })
+      const enabled = await enableReviewedMerge(api, pr)
+      return { api, enabled }
+    }
+    const { api, enabled } = await run({})
+    expect(enabled).toBe(true)
+    expect(api.mock.calls[2][2].variables).toEqual({ id: pr.node_id, sha: head })
+    for (const patch of [
+      { headRefOid: revision },
+      { reviewDecision: 'CHANGES_REQUESTED' },
+      { mergeStateStatus: 'CLEAN' },
+      { viewerCanEnableAutoMerge: false },
+      { reviewRequests: { nodes: [] } },
+      { reviewRequests: { nodes: [{ ...owner, asCodeOwner: false }] } },
+      { reviewRequests: { nodes: [{ ...owner, requestedReviewer: { login: 'other' } }] } },
+    ]) {
+      const result = await run(patch)
+      expect(result.enabled).toBe(false)
+      expect(result.api).toHaveBeenCalledTimes(2)
+    }
+    const result = await run({}, false)
+    expect(result.enabled).toBe(false)
+    expect(result.api).toHaveBeenCalledOnce()
+  })
+  it('rechecks temporary mergeability on the same commit before scheduling a single merge', async () => {
+    const api = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          type: 'pull_request',
+          parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: true },
+        },
+        { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } },
+      ])
+      .mockResolvedValueOnce({ data: { node: { headRefOid: head, mergeStateStatus: 'UNKNOWN' } } })
+      .mockResolvedValueOnce({
+        data: {
+          node: {
+            headRefOid: head,
+            mergeStateStatus: 'BLOCKED',
+            viewerCanEnableAutoMerge: true,
+            reviewDecision: 'REVIEW_REQUIRED',
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } },
+      })
+    vi.useFakeTimers()
+    try {
+      const check = enableReviewedMerge(api, pr)
+      await vi.runAllTimersAsync()
+      expect(await check).toBe(true)
+      expect(api.mock.calls[1]).toEqual(api.mock.calls[2])
+      expect(api).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('will not enable auto-merge unless native GitHub protections apply', async () => {
     const api = vi.fn().mockResolvedValue([])
@@ -240,10 +368,17 @@ describe('PR creation', () => {
     const locked = vi
       .fn()
       .mockResolvedValueOnce([
-        { type: 'pull_request', parameters: { require_code_owner_review: true } },
+        {
+          type: 'pull_request',
+          parameters: { require_code_owner_review: true, dismiss_stale_reviews_on_push: true },
+        },
         { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'verify' }] } },
       ])
-      .mockResolvedValueOnce({ data: { node: { reviewDecision: 'REVIEW_REQUIRED' } } })
+      .mockResolvedValueOnce({
+        data: {
+          node: { headRefOid: head, viewerCanEnableAutoMerge: true, reviewDecision: 'REVIEW_REQUIRED' },
+        },
+      })
       .mockResolvedValueOnce({
         data: { enablePullRequestAutoMerge: { pullRequest: { number: pr.number } } },
       })

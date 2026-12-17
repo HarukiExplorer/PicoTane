@@ -51,8 +51,9 @@ try {
   console.warn('::warning::Please start the game validation workflow on this branch.')
 }
 try {
-  if (!(await enableReviewedMerge(api, pr)))
-    console.warn('::warning::Auto-merge unavailable. Merge manually after checking approval and CI.')
+  if (await enableReviewedMerge(api, pr))
+    console.log('Auto-merge enabled. GitHub still requires owner approval and CI.')
+  else console.warn('::warning::Auto-merge unavailable. Merge manually after checking approval and CI.')
 } catch {
   console.warn('::warning::Auto-merge unavailable. Both protection gates remain in effect.')
 }

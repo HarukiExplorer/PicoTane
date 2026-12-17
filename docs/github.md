@@ -27,7 +27,7 @@ sequenceDiagram
 ## 連携の境界
 
 - [generate.yml](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/.github/workflows/generate.yml) はゲーム側の `main` で実行します。ブラウザが送るのはアイデア、作者、作品IDです。API側で実行先、ワークフロー、ブランチ、生成方式を決定します。
-- Web側は [workflow_dispatchの応答](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) に含まれる実行IDを保存します。`2026-03-10` のGitHub REST APIを使用し、実行ID、ワークフローのパス、イベント、`main`、依頼IDを確認します。
+- Web側は [workflow_dispatchの応答](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) に含まれる実行IDを保存します。`2026-03-10` のGitHub REST APIを使用し、実行ID、ワークフローのパス、イベント、`main`、依頼IDを確認します。GitHubがキュー投入直後に仮の実行名 `Make a game` を返した場合は、依頼IDを照合できるまで次の確認を待ちます。
 - `develop` ジョブは読み取り専用です。本体の `main` を取得し、AIまたはテンプレートで単一のゲーム関数とメタデータを生成します。ヘッドレスブラウザで起動と入力を確認し、描画から表紙を作成します。モデルのキーは生成ステップにだけ渡します。
 - `submit` ジョブは別のランナーで、生成時と同じ本体のコミットを使用します。3ファイルを再検査してGitのオブジェクトAPIで保存します。生成コードをこのジョブで実行しません。既存ブランチの強制更新はしません。
 - `/preview/<作品ID>/<コミットSHA>` はゲーム側の対象PRに属するコミットだけを読み込みます。修正は同じPRに追加し、過去の試遊URLも利用できます。古いコミットへの承認は新しいコミットには引き継ぎません。
@@ -45,9 +45,9 @@ sequenceDiagram
 
 GitHub Actionsのデフォルト権限は読み取りです。ゲーム用リポジトリの [Actions設定](https://github.com/HarukiExplorer/PicoTane-Games/settings/actions) で、GitHub ActionsによるPRの作成を許可します。GitHubの設定上は作成と承認が同じスイッチですが、このワークフローはレビューを投稿しません。ゲームには人間のコード所有者の承認が必要です。
 
-`GITHUB_TOKEN` によるPRの作成では、通常の [pull_requestトリガー](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) が承認待ちになる場合があります。提出時に `verify.yml` をゲームブランチに対して明示的に実行します。
+`GITHUB_TOKEN` によるPRの作成では、通常の [pull_requestトリガー](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow) が承認待ちになる場合があります。提出時に `verify.yml` をゲームブランチに対して明示的に実行します。PRの検査が別途実行許可を求めた場合は、対象がゲームの3ファイルだけであることと検査コードを確認してから、GitHubで「Approve workflows to run」を選びます。この操作はCIの実行を許可するだけです。ゲームの承認は別に行います。
 
-自動マージは、コード所有者レビューと必須チェックの設定、およびPRのレビュー状態を確認してからGitHubに依頼します。設定を確認できなかったときはPRを残します。GitHubのChecksとレビュー状態を確認して手動でマージできます。
+自動マージは、コード所有者レビュー、古い承認の取り消し、必須チェックの設定とPRの最新コミットを確認した上でGitHubに依頼します。`reviewDecision` が `null` でも、GitHubでマージがブロックされ、所有者に `asCodeOwner` のレビュー依頼が出ていることを確認できれば、承認後の自動マージを予約できます。設定を確認できなかったときはPRを残します。GitHubのChecksとレビュー状態を確認して手動でマージできます。
 
 ## 連携を確認する
 
