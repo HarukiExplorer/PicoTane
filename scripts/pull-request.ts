@@ -141,19 +141,27 @@ export async function publishBranch(
     ? old.replace(markerBlock, () => summary)
     : [summary, old].filter(Boolean).join('\n\n')
   const title = '[PicoTane] ' + draft.meta.title.replaceAll('@', '＠')
-  const pr = pull
+  let pr = pull
     ? await api<PullResponse>('pulls/' + pull.number, 'PATCH', { body, title })
     : await api<PullResponse>('pulls', 'POST', { title, body, head: branch, base: 'main', draft: false })
-  if (
-    pr.head.sha !== sha ||
-    pr.head.ref !== branch ||
-    pr.base.ref !== 'main' ||
-    String(pr.head.repo.id) !== gamesRepoId ||
-    String(pr.base.repo.id) !== gamesRepoId ||
-    pr.state !== 'open' ||
-    (pull && pr.number !== pull.number)
-  )
-    throw new Error('PR changed while publishing')
+  const samePull = (value: PullResponse) =>
+    value.head.ref === branch &&
+    value.base.ref === 'main' &&
+    String(value.head.repo.id) === gamesRepoId &&
+    String(value.base.repo.id) === gamesRepoId &&
+    value.state === 'open' &&
+    (!pull || (value.number === pull.number && value.node_id === pull.node_id))
+
+  // GitHub can acknowledge the ref update but return the previous head on
+  // the subsequent PR edit. Only retry reads of this PR at that exact base.
+  if (pull && task.base) {
+    for (const delay of [500, 1000, 2000, 4000]) {
+      if (!samePull(pr) || pr.head.sha !== task.base || pr.head.sha === sha) break
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      pr = await api<PullResponse>('pulls/' + pull.number)
+    }
+  }
+  if (!samePull(pr) || pr.head.sha !== sha) throw new Error('PR changed while publishing')
   return { pr, sha, branch }
 }
 

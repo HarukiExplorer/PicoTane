@@ -27,6 +27,7 @@ export interface RecordData extends Omit<Project, 'owner' | 'idea'> {
 export interface Progress {
   status: Project['status']
   version?: Version
+  retrySave?: boolean
   pr?: number
   error?: string
 }
@@ -40,6 +41,7 @@ export interface Source {
   preview(id: string, sha: string): Promise<Listing>
   submit(task: BuildRequest): Promise<string>
   check(project: RecordData): Promise<Progress>
+  retrySave?(project: RecordData): Promise<void>
   decide?(id: string, sha: string, action: 'approve' | 'close'): Promise<void>
   file?(id: string, sha: string, filename: 'game.js' | 'cover.webp'): Promise<Response>
 }

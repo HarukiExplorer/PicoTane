@@ -59,7 +59,7 @@ function publicData(p: RecordData, owner: boolean): Project {
     pr: p.pr,
     run: p.run,
     error: p.error,
-    ...(owner ? { idea: p.request.idea } : {}),
+    ...(owner ? { idea: p.request.idea, retrySave: p.retrySave } : {}),
   }
 }
 
@@ -82,6 +82,7 @@ export function createApi(source: Source, store: Store) {
     p.checkedAt = undefined
     p.status = 'queued'
     p.error = undefined
+    p.retrySave = undefined
     p.run = undefined
     await store.save(p)
     try {
@@ -97,9 +98,12 @@ export function createApi(source: Source, store: Store) {
   }
 
   async function refresh(p: RecordData, force = false) {
-    if (!isActive(p.status) && p.status !== 'review' && p.status !== 'merged') return
+    // A maintainer can rerun the failed submit job in GitHub Actions. Read
+    // that same workflow again before allowing a new paid generation.
+    const recheck = source.config.mode === 'live' && p.status === 'failed' && p.run
+    if (!recheck && !isActive(p.status) && p.status !== 'review' && p.status !== 'merged') return
     const time = Date.now()
-    const interval = source.config.mode === 'local' ? 150 : isActive(p.status) ? 3500 : 20000
+    const interval = source.config.mode === 'local' ? 150 : isActive(p.status) || recheck ? 3500 : 20000
     if (!force && time - (p.checkedAt || 0) < interval) return
     let result
     if (isActive(p.status) && time - Date.parse(p.updatedAt) > 20 * 60 * 1000) {
@@ -120,6 +124,7 @@ export function createApi(source: Source, store: Store) {
     if (result.pr) p.pr = result.pr
     if (p.status !== result.status) p.updatedAt = new Date(time).toISOString()
     p.status = result.status
+    p.retrySave = result.retrySave
     p.error = result.error
     await store.save(p)
   }
@@ -171,7 +176,7 @@ export function createApi(source: Source, store: Store) {
         return json(publicData(p, true), 202)
       })
     }
-    const match = /^\/api\/projects\/([a-f0-9]{24})(?:\/(revise|review))?$/.exec(pathname)
+    const match = /^\/api\/projects\/([a-f0-9]{24})(?:\/(revise|review|retry-save))?$/.exec(pathname)
     if (!match || (get && match[2]) || (post && !match[2]))
       throw new ApiError(404, 'ページが見つかりません。')
     const [, id, operation] = match
@@ -181,11 +186,36 @@ export function createApi(source: Source, store: Store) {
       if (!p) throw new ApiError(404, '作品が見つかりません。')
       const owner = p.ownerHash === ownerHash
       if (post && !owner) throw new ApiError(403, 'この作品を変更できるのは、作成したブラウザだけです。')
-      await refresh(p, post)
+      // retrySave validates the current run and exact failed job itself. Keep
+      // duplicate clicks serialized against the saved state during GitHub's lag.
+      if (operation !== 'retry-save') await refresh(p, post)
       if (get) return json(publicData(p, owner))
+      if (operation === 'retry-save') {
+        const { run } = z.strictObject({ run: z.string().regex(/^\d+$/) }).parse(body)
+        if (
+          source.config.mode !== 'live' ||
+          !source.retrySave ||
+          p.status !== 'failed' ||
+          !p.retrySave ||
+          p.run !== run
+        )
+          throw new ApiError(409, '保存状況が変わりました。制作状況を再確認してください。')
+        await source.retrySave(p)
+        p.status = 'saving'
+        p.error = undefined
+        p.retrySave = undefined
+        p.checkedAt = Date.now()
+        p.updatedAt = new Date(p.checkedAt).toISOString()
+        await store.save(p)
+        return json(publicData(p, true), 202)
+      }
       if (operation === 'revise') {
         const { base, idea } = revisionSchema.parse(body)
-        if (!['review', 'failed'].includes(p.status) || base !== (p.versions[0]?.sha ?? null))
+        if (
+          p.retrySave ||
+          !['review', 'failed'].includes(p.status) ||
+          base !== (p.versions[0]?.sha ?? null)
+        )
           throw new ApiError(409, '更新があります。最新版を開いてからお試しください。')
         if (p.versions.length >= 30) throw new ApiError(409, '1つの作品で試せる版の上限に達しました。')
         p.request = { ...p.request, task: randomId(), idea, base, engine: source.config.engine }
