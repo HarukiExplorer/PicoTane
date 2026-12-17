@@ -102,7 +102,18 @@ const gameFormat = {
 }
 const resultSchema = detailsSchema.extend({ code: z.string() })
 
-async function fromAi(task: BuildRequest, previous?: Draft): Promise<Draft> {
+const tokenCount = z.int().nonnegative()
+const usageSchema = z
+  .object({
+    input_tokens: tokenCount,
+    input_tokens_details: z.object({ cached_tokens: tokenCount }),
+    output_tokens: tokenCount,
+  })
+  .refine((u) => u.input_tokens_details.cached_tokens <= u.input_tokens)
+
+type ReportUsage = (counts: { input: number; cached: number; output: number }) => void
+
+async function fromAi(task: BuildRequest, previous?: Draft, report?: ReportUsage): Promise<Draft> {
   const key = process.env.OPENAI_API_KEY
   if (!key) throw new Error('OPENAI_API_KEY is required for AI builds')
   const response = await fetch('https://api.openai.com/v1/responses', {
@@ -122,6 +133,19 @@ async function fromAi(task: BuildRequest, previous?: Draft): Promise<Draft> {
     }),
   })
   if (!response.ok) throw new Error('Generation service returned HTTP ' + response.status)
+  const payload: unknown = await response.json()
+  // An incomplete response can still consume tokens. Forward only validated counters.
+  if (report) {
+    const parsed = z.object({ usage: usageSchema }).safeParse(payload)
+    if (parsed.success) {
+      const usage = parsed.data.usage
+      report({
+        input: usage.input_tokens,
+        cached: usage.input_tokens_details.cached_tokens,
+        output: usage.output_tokens,
+      })
+    }
+  }
   const json = z
     .object({
       status: z.literal('completed'),
@@ -132,7 +156,7 @@ async function fromAi(task: BuildRequest, previous?: Draft): Promise<Draft> {
         }),
       ),
     })
-    .parse(await response.json())
+    .parse(payload)
   const content = json.output
     .find((item) => item.type === 'message')
     ?.content?.find((item) => item.type === 'output_text')?.text
@@ -144,7 +168,7 @@ async function fromAi(task: BuildRequest, previous?: Draft): Promise<Draft> {
   }
 }
 
-export async function develop(task: BuildRequest, read: ReadGame): Promise<Draft> {
+export async function develop(task: BuildRequest, read: ReadGame, report?: ReportUsage): Promise<Draft> {
   const previous = task.base ? await read(task.id, task.base) : undefined
-  return task.engine === 'template' ? fromTemplate(task, read, previous) : fromAi(task, previous)
+  return task.engine === 'template' ? fromTemplate(task, read, previous) : fromAi(task, previous, report)
 }
