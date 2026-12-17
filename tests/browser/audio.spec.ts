@@ -278,6 +278,29 @@ test('the headphone mix moves a passing effect across both channels and preserve
     expect(channel.every((n) => Number.isFinite(n) && Math.abs(n) < 1)).toBe(true)
 })
 
+test('playtesting sees a transient tap response and still rejects an unchanged canvas', async ({
+  browser,
+}) => {
+  const game = `function createGame(api){
+    let selected=false
+    return function tick(){
+      const c=api.ctx
+      if(api.input.tap)selected=api.input.x>350
+      if(api.input.pressed.Space)selected=false
+      c.fillStyle='midnightblue'
+      c.fillRect(0,0,960,540)
+      c.fillStyle='orange'
+      c.fillRect(10,10,100,80)
+      c.fillStyle=selected?'lime':'pink'
+      c.fillRect(300,200,140,100)
+    }
+  }`
+  const cover = await playtest(browser, game)
+  expect(cover.toString('ascii', 8, 12)).toBe('WEBP')
+  await expect(
+    playtest(browser, game.replace('selected=api.input.x>350', 'selected=false')),
+  ).rejects.toThrow('No visible response')
+})
 test('candidate playtest rejects a missing cue and accepts the declared one', async ({ browser }) => {
   const game = `function createGame(api) {
     let x=0

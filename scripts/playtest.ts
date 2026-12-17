@@ -42,9 +42,12 @@ export async function playtest(browser: Browser, source: string, audio?: AudioPl
       ({ code, cues }) => {
         const frame = document.querySelector('iframe')!
         const { port1, port2 } = new MessageChannel()
+        let taps = 0
         port1.onmessage = (e) => {
           if (e.data.type === 'frame') {
             document.body.dataset.started = '1'
+            if (e.data.drewTap) document.body.dataset.taps = String(++taps)
+            if (e.data.over) document.body.dataset.ended = '1'
             if (
               e.data.badCue ||
               e.data.sounds.some((event: string | number[] | { cue: string }) => {
@@ -82,16 +85,32 @@ export async function playtest(browser: Browser, source: string, audio?: AudioPl
           colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
         return { webp: copy.toDataURL('image/webp', 0.86), colors: colors.size }
       })
+    // Do not overwrite the first pointer coordinates or combine the tap with
+    // a keypress while a software-rendered frame is still in flight.
+    const painted = async (count: number) => {
+      await page.waitForFunction(
+        (n) => {
+          const state = document.body.dataset
+          return state.failed || state.ended || Number(state.taps) >= n
+        },
+        count,
+        { timeout: 8000 },
+      )
+      if (await page.getAttribute('body', 'data-failed')) throw new Error('Game failed during input')
+    }
     // Capture the opening scene before synthetic play can spend lives or end a round.
     await page.waitForTimeout(300)
     const start = await grab()
     await page.mouse.click(367, 255)
+    await painted(1)
+    const tapped = await grab()
     await page.keyboard.press('Space')
     await page.keyboard.down('ArrowRight')
     await page.waitForTimeout(500)
     await page.keyboard.up('ArrowRight')
     await page.mouse.move(280, 320)
     await page.mouse.down()
+    await painted(2)
     await page.waitForTimeout(340)
     await page.mouse.up()
     const second = await grab()
@@ -99,8 +118,9 @@ export async function playtest(browser: Browser, source: string, audio?: AudioPl
       throw new Error('Game failed during input')
     if (await page.getAttribute('body', 'data-missing-sound'))
       throw new Error('The game requested a missing or invalid sound effect')
-    if (second.colors < 3 || second.webp === start.webp)
-      throw new Error('Empty canvas or no visible response')
+    if (second.colors < 3) throw new Error('Empty canvas after input')
+    if (second.webp === start.webp && (tapped.colors < 3 || tapped.webp === start.webp))
+      throw new Error('No visible response to input')
     const cover = start.colors >= 3 ? start : second
     const data = Buffer.from(cover.webp.split(',')[1], 'base64')
     if (!data.length || data.length > maxCoverBytes || data.toString('ascii', 8, 12) !== 'WEBP')
