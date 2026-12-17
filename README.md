@@ -1,15 +1,17 @@
 # PicoTane
 
-アイデアをひとこと入力するだけで、AIがゲームを開発。ブラウザで試遊し、レビューを経てみんなに公開できるゲーム制作プラットフォームです。
+Describe a game, let AI build it, and play it in your browser. Each game has its own Git branch, so you can try a new version, compare it with an earlier one, and share a playtest link before publishing.
 
 [![Platform CI](https://github.com/HarukiExplorer/PicoTane/actions/workflows/verify.yml/badge.svg)](https://github.com/HarukiExplorer/PicoTane/actions/workflows/verify.yml)
 [![Game library CI](https://github.com/HarukiExplorer/PicoTane-Games/actions/workflows/verify.yml/badge.svg)](https://github.com/HarukiExplorer/PicoTane-Games/actions/workflows/verify.yml)
 
-![PicoTaneのホーム画面](docs/home.webp)
+![PicoTane home page with the game idea editor and a gallery of playable games](docs/home.webp)
 
-## ローカルで遊ぶ
+## Quick start
 
-Node.js 24.14 以降、Git 2.38 以降、Chrome または Chromium ベースのブラウザを使います。CI は Node.js 24 で確認します。
+**You can try the full workflow locally without an API key.** The default mode picks a template that matches your idea. You can create, revise, approve, and publish games on your computer without calling an AI service or writing to GitHub.
+
+You'll need Node.js 24.14 or later, Git 2.38 or later, and Chrome or another Chromium-based browser. CI runs on Node.js 24.
 
 ```sh
 git clone https://github.com/HarukiExplorer/PicoTane.git
@@ -18,76 +20,91 @@ npm ci --ignore-scripts
 npm run dev
 ```
 
-[http://127.0.0.1:5173/](http://127.0.0.1:5173/) を開きます。初回は [PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games) の `main` を専用のローカルGitに取り込みます。本体直下に `PicoTane-Games` のクローンがある場合、そのローカルの `main` を初期データに使います。
+Open [PicoTane on port 5173](http://127.0.0.1:5173/). On first launch, PicoTane creates a separate local Git repository and imports `main` from [PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games). If you already have a clone at `./PicoTane-Games`, PicoTane uses its local `main` branch instead.
 
-**標準の起動にはAPIキーが不要です。** アイデアに合うテンプレートを使って試作し、作品の作成・修正・承認・公開までをこのPCだけで確認できます。外部AIの利用やGitHubへの書き込みはありません。
+### Make your first game
 
-### 3分で試す
+The interface is in Japanese. The steps below include the labels you'll see on screen.
 
-1. 「宇宙飛行士が星を集めるゲーム」と入力し、「ゲームをつくる」を押します。
-2. 試遊版で「プレイする」を押します。リンクをコピーして、同じPCの別ブラウザで開くと、編集権限を渡さずに試せます。
-3. 「もっとゆっくりにして、背景を青く」と入力し、「修正して試遊」を押します。版のメニューで変更前のコミットと比べられます。
-4. 最新版で「承認して公開」を選ぶとローカルの `main` にマージされ、ゲーム広場に作品が並びます。
-5. 作成したブラウザの「マイゲーム」で制作履歴を確認できます。
+1. Enter `An astronaut collects stars in space. Call it "Star Hunt".` and select **Create game** (`ゲームをつくる`).
+2. Select **Play** (`プレイする`). To try the game without edit access, select **Copy playtest link** (`試遊リンクをコピー`) and open the link in another browser on the same computer.
+3. Enter `Make it slower and change the colors to blue.` and select **Revise and playtest** (`修正して試遊`), then **Start revision** (`修正を開始`). Use the version menu to compare the two commits.
+4. Return to the latest version. Select **Approve and publish** (`承認して公開`), then **Publish locally** (`ローカルで公開する`). PicoTane merges the game into your local `main` branch and adds it to the gallery.
+5. To see the project history, open **My games** (`マイゲーム`) in the same browser you used to create the game.
 
-試作時の名前を変えるには、右上のアイコンからプロフィールを編集します。テンプレートはジャンル、難易度、一部の色、かぎかっこで指定したタイトルに対応します。
+Use the profile icon in the upper right to change your display name before creating a game. Templates recognize genre, difficulty, and a few color preferences. Put a title in double quotes to name your game.
 
-## 起動モード
+## Choose a mode
 
-| コマンド                | URLのポート | 制作方法                         | 保存先             |
-| ----------------------- | ----------- | -------------------------------- | ------------------ |
-| `npm run dev`           | 5173        | テンプレート                     | 専用ローカルGit    |
-| `npm run dev:ai`        | 5175        | OpenAI API                       | 専用ローカルGit    |
-| `npm run dev:github`    | 5174        | GitHub Actionsでテンプレート試作 | 公開リポジトリのPR |
-| `npm run dev:github-ai` | 5174        | GitHub ActionsでAIが実装         | 公開リポジトリのPR |
+| Command                 | Port | How the game is built            | Where changes go     |
+| ----------------------- | ---- | -------------------------------- | -------------------- |
+| `npm run dev`           | 5173 | Local templates                  | Local Git repository |
+| `npm run dev:ai`        | 5175 | OpenAI API from the local server | Local Git repository |
+| `npm run dev:github`    | 5174 | Templates in GitHub Actions      | Public pull request  |
+| `npm run dev:github-ai` | 5174 | OpenAI API from GitHub Actions   | Public pull request  |
 
-### AIを使う
+Both GitHub modes use port 5174. Stop the current server before switching between them.
 
-- **手元で実行する場合** は `.env.example` を `.env.local` にコピーし、`OPENAI_API_KEY` を設定して `npm run dev:ai` を使います。
-- **Actionsで実行する場合** はゲーム側の [Actions Secrets](https://github.com/HarukiExplorer/PicoTane-Games/settings/secrets/actions) に `OPENAI_API_KEY` を設定し、本体で `npm run dev:github-ai` を使います。
-- 標準モデルは [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) です。`OPENAI_MODEL` で [Responses APIの構造化出力](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses) に対応するモデルに変更できます。AIモードでは入力と修正元のコードをモデルへ送信し、API利用料金が発生する場合があります。失敗した場合は理由を表示し、再試行できます。
+### Use AI
 
-### GitHubに接続する
+- To build a game **locally**, copy [`.env.example`](.env.example) to `.env.local`, set `OPENAI_API_KEY`, and run `npm run dev:ai`.
+- To build a game **in GitHub Actions**, [connect to GitHub](#connect-to-github), add `OPENAI_API_KEY` to the [Actions secrets for PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games/settings/secrets/actions), and run `npm run dev:github-ai` from the platform repository.
 
-GitHub CLI の `gh auth login` で、対象リポジトリのワークフローを実行できるアカウントにログインします。代わりに `.env.local` の `GAMES_DISPATCH_TOKEN` へ、ゲームリポジトリだけを対象にしたFine-grained tokenを設定できます。必要な権限は Actions の読み書き、Contents と Pull requests の読み取りです。
+PicoTane uses [GPT-5.4 mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) by default. Set `OPENAI_MODEL` to use another model that supports [Structured Outputs in the Responses API](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses).
+
+AI mode sends your prompt and, for revisions, the source code of the previous version to the model. API charges may apply. If generation fails, PicoTane displays an error and lets you retry.
+
+### Connect to GitHub
+
+Run `gh auth login` with a GitHub account that can run workflows in `PicoTane-Games`. Alternatively, set `GAMES_DISPATCH_TOKEN` in `.env.local` to a fine-grained personal access token scoped to that repository. Grant read and write access to **Actions** and read access to **Contents** and **Pull requests**.
 
 ```sh
 npm run github:check
 npm run dev:github
 ```
 
-`github:check` はテンプレート制作と試遊テストを実際のActionsで実行します。ブランチやPRの作成、AIの利用は行いません。実行履歴はGitHubに残ります。
+`npm run github:check` builds a game from a template and playtests it in a browser on GitHub Actions. The run appears in the Actions history. It uses no AI and creates no branch or pull request. `npm run dev:github` starts [PicoTane on port 5174](http://127.0.0.1:5174/).
 
-**GitHubモードで画面から制作を確定すると公開PRが作られます。** 入力はActionsに送信され、作者名、プログラム、ゲーム情報、表紙は公開されます。個人情報や機密情報は入力しないでください。GitHubで承認と必須CIがそろい、`main` に入った作品が公開対象です。連携先や権限の詳細は [Actions連携](docs/github.md) を参照してください。
+**Confirming a submission in either GitHub mode creates or updates a public pull request.** GitHub Actions receives your prompt. Your display name, game code, metadata, and cover image are public. Keep personal information and secrets out of your prompt.
 
-## リポジトリの分担
+Each pull request includes a playtest link pinned to a specific commit. Once the code owner approves the game and the required checks pass, merging the pull request into `main` makes the game available in the gallery. See the [GitHub Actions integration guide](docs/github.md) (in Japanese) for details.
 
-| 場所                                                               | 管理するもの                                                     |
-| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| [PicoTane](https://github.com/HarukiExplorer/PicoTane)             | Web UI、API、生成処理、試遊環境、テスト、Cloudflare Workers設定  |
-| [PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games) | 作品、開発ブランチ、生成ワークフローの起動、PR、レビュー、公開版 |
+## Repositories and review
 
-本体のCIはフォーマット、型、ビルド、単体テスト、ブラウザ操作を検査します。両リポジトリとも `main` の強制更新・削除を禁止し、PRと `verify` を必須にしています。ゲームの変更には [コード所有者](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/.github/CODEOWNERS) の承認も必要です。Dependabotで依存関係を毎週確認します。
+| Repository                                                         | Contents                                                                                         |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| [PicoTane](https://github.com/HarukiExplorer/PicoTane)             | Web app, API, game generator, browser player, tests, and Cloudflare Workers configuration        |
+| [PicoTane-Games](https://github.com/HarukiExplorer/PicoTane-Games) | Games, development branches, generation workflow, pull requests, reviews, and published versions |
 
-## テスト
+Both repositories block force pushes and deletion of `main`. Changes require a pull request and a passing `verify` check. Changes under `games/` also require approval from the [code owner](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/.github/CODEOWNERS). Dependabot checks for updates weekly.
+
+## Run the tests
 
 ```sh
 npm run verify
 npm run format:check
 ```
 
-テストでは `.tmp/` に別のGitを作成します。通常の起動で作った作品は変更しません。GitHub連携のブラウザテストでは、GitHubの応答をローカルで再現し、送信の取り消し、PR作成と更新、旧版の試遊、マージ後の一覧反映を確認します。実際のPRや外部AIは使いません。
+These commands check types, build the app, run unit and browser tests, and check formatting. The browser tests use a separate Git repository under `.tmp/` to keep your local games intact. They simulate GitHub responses to test cancellation, pull request creation and updates, earlier previews, and gallery updates after a merge. They never open a real pull request or call an external AI service.
 
-自動試遊でブラウザが見つからない場合は `npx playwright install chromium` を実行するか、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` にインストール済みの実行ファイルを指定します。
+If Playwright cannot find a browser, run `npx playwright install chromium` or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to the path of an installed browser executable.
 
-ゲーム一式を検証するには、あらかじめ `PicoTane-Games` を本体直下にクローンし、`npm run games:check` を実行します。
+To playtest the full library, clone the games repository into the platform directory if you haven't already, then run `npm run games:check`.
 
-## 保存場所と公開範囲
+```sh
+git clone https://github.com/HarukiExplorer/PicoTane-Games.git
+npm run games:check
+```
 
-- ローカルの開発ブランチと承認履歴は `.local/offline/library.git` にあります。`git --git-dir=.local/offline/library.git log --oneline --graph --all` で確認できます。
-- 制作依頼は `.local/`、編集用の鍵と作品の一覧、お気に入り、自己ベストはブラウザに保存します。制作したブラウザのサイトデータを消すと、編集権限や履歴は復元できません。
-- ローカルサーバーはループバック専用です。URLのホストやポートが変わるとブラウザの保存領域も変わります。
-- ゲームは専用のWeb Worker内で動作します。詳細は [ゲームAPI](docs/game-api.md) を参照してください。
-- Cloudflare向けの設定は [wrangler.jsonc](wrangler.jsonc) にあります。初期設定はプレイ専用です。`npm run build` の後に `npm run deploy:check` でデプロイせずにバンドルを確認できます。GitHubのマージでCloudflareへのデプロイは実行されません。
+## Storage and access
 
-[背景の制作記録](docs/artwork.md) · [表紙の制作記録](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/ARTWORK.md)
+- PicoTane stores local game branches and review history in `.local/offline/library.git`. Inspect them with `git --git-dir=.local/offline/library.git log --oneline --graph --all`.
+- The local server saves build requests under `.local/`. Your browser stores your editing key, project list, favorites, and high scores. If you clear site data, PicoTane cannot restore your editing key or project list.
+- The development server listens only on the loopback interface. Changing the host or port switches to a separate browser storage area.
+- Each game runs in a dedicated Web Worker inside a sandboxed frame. See the [game API](docs/game-api.md) (in Japanese).
+
+## Cloudflare
+
+The default [Workers configuration](wrangler.jsonc) allows visitors to play published games only. Run `npm run build` followed by `npm run deploy:check` to check the bundle without deploying it. Merging a pull request does not trigger a Cloudflare deployment.
+
+[Background artwork](docs/artwork.md) · [Game cover artwork](https://github.com/HarukiExplorer/PicoTane-Games/blob/main/ARTWORK.md)
