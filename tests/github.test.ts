@@ -133,6 +133,27 @@ describe('GitHub bridge', () => {
       await expect(source.check(project)).rejects.toThrow()
     }
   })
+  it.each([
+    ['pending', 'pending', 'coding'],
+    ['pending', 'queued', 'coding'],
+    ['queued', 'queued', 'coding'],
+    ['in_progress', 'pending', 'testing'],
+    ['completed', 'queued', 'testing'],
+    ['completed', 'in_progress', 'saving'],
+    ['completed', 'completed', 'saving'],
+  ])('reports Playtest=%s and submit=%s as %s', async (step, submit, status) => {
+    const { source } = mock((path) =>
+      path.endsWith('jobs')
+        ? {
+            jobs: [
+              { name: 'develop', status: 'in_progress', steps: [{ name: 'Playtest', status: step }] },
+              { name: 'submit', status: submit },
+            ],
+          }
+        : { ...run, status: 'in_progress', conclusion: null },
+    )
+    expect(await source.check(project)).toEqual({ status })
+  })
   it('maps actual Actions steps to browser progress', async () => {
     const { source } = mock((path) =>
       path.endsWith('jobs')

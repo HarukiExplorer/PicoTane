@@ -241,11 +241,14 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
           const { jobs } = await api<{
             jobs: { name: string; status: string; steps?: { name: string; status: string }[] }[]
           }>('actions/runs/' + run + '/jobs')
-          if (jobs.some((job) => job.name === 'submit' && job.status !== 'queued'))
-            return { status: 'saving' }
+          // GitHub returns pending for future steps and queued for jobs.
+          const started = (status: string) => status === 'in_progress' || status === 'completed'
+          if (jobs.some((job) => job.name === 'submit' && started(job.status))) return { status: 'saving' }
           return {
-            status: jobs.some((job) =>
-              job.steps?.some((s) => s.name === 'Playtest' && s.status !== 'queued'),
+            status: jobs.some(
+              (job) =>
+                job.name === 'develop' &&
+                job.steps?.some((s) => s.name === 'Playtest' && started(s.status)),
             )
               ? 'testing'
               : 'coding',
