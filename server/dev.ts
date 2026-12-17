@@ -22,7 +22,7 @@ export const cliApi: GitRequest = (path, body) =>
           return
         }
         try {
-          ok(JSON.parse(stdout))
+          ok(stdout.trim() ? JSON.parse(stdout) : undefined)
         } catch {
           fail(new Error('Invalid GitHub response'))
         }

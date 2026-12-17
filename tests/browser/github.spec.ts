@@ -22,6 +22,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   let saved: RecordData | undefined
   let job: BuildRequest
   let submissions = 0
+  let savedAgain = 0
   const writes: string[] = []
 
   async function dispatch(task: BuildRequest) {
@@ -84,6 +85,21 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
       expect(task.base).toBe(current?.head.sha ?? null)
       return dispatch(task)
     }
+    // Simulate the observed failure after updating the PR. Reuse its
+    // uploaded artifact and commit when only the submit job is retried.
+    if (path === 'actions/runs/2/jobs')
+      return {
+        jobs: [
+          { id: 31, run_id: 2, name: 'develop', conclusion: 'success' },
+          { id: 32, run_id: 2, name: 'submit', conclusion: 'failure' },
+        ],
+      }
+    if (path === 'actions/runs/2/artifacts') return { artifacts: [{ name: 'game', expired: false }] }
+    if (path === 'actions/jobs/32/rerun') {
+      expect(body).toEqual({})
+      savedAgain++
+      return {}
+    }
     if (path === 'actions/runs/' + submissions)
       return {
         id: submissions,
@@ -92,7 +108,7 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
         head_branch: 'main',
         path: '.github/workflows/generate.yml',
         status: 'completed',
-        conclusion: 'success',
+        conclusion: submissions === 2 && !savedAgain ? 'failure' : 'success',
       }
     if (path === 'git/ref/heads/main') return { object: { sha: main } }
     if (path === 'git/trees/' + main + '?recursive=1')
@@ -176,7 +192,13 @@ test('public submission, PR revisions, pinned previews and a reviewed merge', as
   await page.getByLabel('変更したいところはありますか？').fill('「夕焼けゼリー」もっと速く')
   await page.getByRole('button', { name: '修正して試遊' }).click()
   await page.getByRole('button', { name: '修正を開始' }).click()
+  await expect(page.getByRole('heading', { name: 'GitHubへの保存に失敗しました' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '再試行する', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '前の試遊版を開く' })).toBeVisible()
+  await page.getByRole('button', { name: '保存だけを再試行' }).click()
   await expect(page.getByRole('heading', { name: '夕焼けゼリー' })).toBeVisible()
+  expect(submissions).toBe(2)
+  expect(savedAgain).toBe(1)
   await expect(page.getByRole('link', { name: 'PR #42' })).toBeVisible()
   const latest = page.url()
   expect(latest).not.toBe(first)

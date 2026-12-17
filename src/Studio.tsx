@@ -85,10 +85,13 @@ export function Work({ id, config, notify }: { id: string; config: SiteConfig; n
   const steps = ['依頼を受け付け', 'ゲームを制作', 'ブラウザで動作確認', '開発ブランチに保存']
   const index = project ? activeSteps.findIndex((step) => step === project.status) : 0
   async function again() {
-    if (!project || !idea.trim() || busy) return
+    if (!project || (!project.retrySave && !idea.trim()) || busy) return
     setBusy(true)
     try {
-      update(await api.revise(id, idea.trim(), project.versions[0]?.sha || null))
+      if (project.retrySave) {
+        if (!project.run) throw new Error('実行IDが見つかりません。')
+        update(await api.retrySave(id, project.run))
+      } else update(await api.revise(id, idea.trim(), project.versions[0]?.sha || null))
       retry()
     } catch (e) {
       notify(humanError(e))
@@ -110,9 +113,21 @@ export function Work({ id, config, notify }: { id: string; config: SiteConfig; n
           <img src="/seed.svg" width={70} height={70} className="bouncing" alt="" />
           {project?.status === 'failed' ? (
             <>
-              <h1>制作を完了できませんでした</h1>
+              <h1>{project.retrySave ? 'GitHubへの保存に失敗しました' : '制作を完了できませんでした'}</h1>
               <p className="muted">{project.error}</p>
-              {project.owner && (
+              {live && project.run && (
+                <button className="secondary" onClick={retry}>
+                  <RefreshCw size={16} />
+                  制作状況を再確認
+                </button>
+              )}
+              {project.owner && project.retrySave && (
+                <button className="primary" disabled={busy} onClick={() => void again()}>
+                  <RotateCcw size={17} />
+                  保存だけを再試行
+                </button>
+              )}
+              {project.owner && !project.retrySave && (
                 <>
                   <textarea
                     className="field"
@@ -123,7 +138,9 @@ export function Work({ id, config, notify }: { id: string; config: SiteConfig; n
                     maxLength={maxIdea}
                   />
                   {config.engine === 'ai' && (
-                    <p className="muted">再試行すると、もう一度AIに送信されます。</p>
+                    <p className="muted">
+                      再試行するとAIに再送信され、追加の利用料金が発生する場合があります。
+                    </p>
                   )}
                   <button className="primary" disabled={!idea.trim() || busy} onClick={() => void again()}>
                     <RotateCcw size={17} />

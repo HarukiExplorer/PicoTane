@@ -60,6 +60,7 @@ export interface Project {
   updatedAt: string
   pr?: number
   run?: string
+  retrySave?: boolean
   error?: string
   idea?: string
 }

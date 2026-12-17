@@ -149,6 +149,59 @@ describe('GitHub bridge', () => {
     )
     expect(await source.check(project)).toEqual({ status: 'testing' })
   })
+  it('only reruns the matching failed submit while the tested artifact is available', async () => {
+    const failed = { ...project, status: 'failed' as const, retrySave: true }
+    const builder = { id: 123, run_id: 88, name: 'develop', conclusion: 'success' }
+    const submit = { id: 456, run_id: 88, name: 'submit', conclusion: 'failure' }
+    const service = (jobs: object[], expired = false, patch: object = {}) =>
+      mock((path) => {
+        if (path === 'actions/runs/88') return { ...run, conclusion: 'failure', ...patch }
+        if (path === 'actions/runs/88/jobs') return { jobs }
+        if (path === 'actions/runs/88/artifacts') return { artifacts: [{ name: 'game', expired }] }
+        if (path === 'actions/jobs/456/rerun') return {}
+        throw new Error('Unexpected request ' + path)
+      })
+    const { api, source } = service([builder, submit])
+    expect(await source.check(project)).toMatchObject({ status: 'failed', retrySave: true })
+    await source.retrySave!(failed)
+    expect(api.mock.calls.filter((args) => args.length > 1)).toEqual([['actions/jobs/456/rerun', {}]])
+    for (const invalid of [
+      service([{ ...builder, conclusion: 'failure' }, submit]),
+      service([builder, { ...submit, run_id: 99 }]),
+      service([builder, { ...submit, conclusion: 'success' }]),
+      service([builder, submit], true),
+      service([builder, submit], false, { display_title: 'PicoTane / different' }),
+      service([builder, submit], false, { status: 'in_progress' }),
+    ]) {
+      await expect(invalid.source.retrySave!(failed)).rejects.toThrow()
+      expect(invalid.api.mock.calls.every((args) => args.length === 1)).toBe(true)
+    }
+  })
+  it('can recover a failed run and never mistakes the old head for a new revision', async () => {
+    let updated = false
+    const { source } = mock((path) => {
+      if (path === 'actions/runs/88') return run
+      if (path.startsWith('pulls?'))
+        return updated ? [pr] : [{ ...pr, head: { ...pr.head, sha: revision } }]
+      if (path === 'git/commits/' + head)
+        return {
+          message: 'Game [task ' + task.task + ']',
+          parents: [{ sha: revision }],
+          committer: { date: task.createdAt },
+        }
+      if (path.startsWith('contents/')) return response
+      throw Error('Unexpected request')
+    })
+    const failed = {
+      ...project,
+      request: { ...task, base: revision },
+      status: 'failed' as const,
+      versions: [{ sha: revision, savedAt: task.createdAt, meta }],
+    }
+    expect(await source.check(failed)).toEqual({ status: 'saving', pr: 7 })
+    updated = true
+    expect(await source.check(failed)).toMatchObject({ status: 'review', version: { sha: head } })
+  })
   it('binds an action to a specific PR commit and reads that version', async () => {
     const { api, source } = mock((path) => {
       if (path.startsWith('actions/runs')) return run
@@ -245,6 +298,40 @@ describe('PR creation', () => {
     expect(api.mock.calls.filter(([, method]) => method)).toEqual([
       ['pulls', 'POST', expect.objectContaining({ head: branch, base: 'main' })],
     ])
+  })
+  it('rereads only the same PR at the previous head after an acknowledged branch update', async () => {
+    const old = { ...pr, head: { ...pr.head, sha: revision } }
+    function fixture(patch: typeof old) {
+      return vi
+        .fn()
+        .mockResolvedValueOnce([old])
+        .mockResolvedValueOnce([{ ref: 'refs/heads/' + branch, object: { sha: head } }])
+        .mockResolvedValueOnce({ message: 'Update [task ' + task.task + ']' })
+        .mockResolvedValueOnce(patch)
+        .mockResolvedValueOnce(pr)
+    }
+    vi.useFakeTimers()
+    try {
+      const api = fixture(old)
+      const action = publishBranch(api, { ...task, base: revision }, draft, cover, '')
+      await vi.runAllTimersAsync()
+      await expect(action).resolves.toMatchObject({ sha: head })
+      expect(api.mock.calls.at(-1)).toEqual(['pulls/7'])
+      expect(api.mock.calls.filter((args) => args.length > 1)).toHaveLength(1)
+      for (const wrong of [
+        { ...old, number: 8 },
+        { ...old, head: { ...old.head, sha: 'd'.repeat(40) } },
+        { ...old, state: 'closed' },
+      ]) {
+        const bad = fixture(wrong)
+        await expect(publishBranch(bad, { ...task, base: revision }, draft, cover, '')).rejects.toThrow(
+          'PR changed',
+        )
+        expect(bad).toHaveBeenCalledTimes(4)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('never writes a stale edit or reopens a closed game', async () => {
     const api = vi

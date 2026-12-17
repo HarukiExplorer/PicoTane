@@ -105,6 +105,24 @@ describe('studio API', () => {
     expect(source.decide).not.toHaveBeenCalled()
   })
 
+  it('pins a save retry to the owner and run, even across simultaneous requests', async () => {
+    const { send, source, request, route } = setup(true)
+    source.retrySave = vi.fn(async () => {})
+    vi.mocked(source.check).mockResolvedValue({ status: 'failed', retrySave: true })
+    await send()
+    expect(await (await request(route)).json()).toMatchObject({ status: 'failed', retrySave: true })
+    expect(await (await request(route, undefined, 'b')).json()).not.toHaveProperty('retrySave')
+    const retry = route + '/retry-save'
+    expect((await request(retry, { run: '1' }, 'b')).status).toBe(403)
+    expect((await request(retry, { run: '2' })).status).toBe(409)
+    expect((await request(retry, { run: '1', job: 89 })).status).toBe(400)
+    expect((await request(route + '/revise', { base: null, idea })).status).toBe(409)
+    const results = await Promise.all([request(retry, { run: '1' }), request(retry, { run: '1' })])
+    expect(results.map((r) => r.status)).toEqual([202, 409])
+    expect(await results[0].json()).toMatchObject({ status: 'saving', run: '1' })
+    expect(source.submit).toHaveBeenCalledOnce()
+    expect(source.retrySave).toHaveBeenCalledOnce()
+  })
   it('records a failed dispatch without exposing its secret or input to guests, and supports retry', async () => {
     const { send, source, request, route } = setup()
     vi.mocked(source.submit).mockRejectedValueOnce(new Error('private upstream failure'))

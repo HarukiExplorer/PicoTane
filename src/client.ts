@@ -50,6 +50,7 @@ export const api = {
   create: (id: string, idea: string, author: Author) => request<Project>('projects', { id, idea, author }),
   revise: (id: string, idea: string, base: string | null) =>
     request<Project>('projects/' + id + '/revise', { base, idea }),
+  retrySave: (id: string, run: string) => request<Project>('projects/' + id + '/retry-save', { run }),
   review: (id: string, sha: string, action: 'approve' | 'close') =>
     request<Project>('projects/' + id + '/review', { sha, action }),
 }

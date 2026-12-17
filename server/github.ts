@@ -23,7 +23,9 @@ export function githubApi(token?: string): GitRequest {
     })
     if (!response.ok)
       throw new ApiError(response.status === 404 ? 404 : 502, 'GitHubから情報を取得できませんでした。')
-    return (await response.json()) as T
+    // GitHub may return an empty success body for a single-job rerun.
+    const text = await response.text()
+    return (text ? JSON.parse(text) : undefined) as T
   }
 }
 
@@ -182,9 +184,35 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
     }
     return result
   }
+  // Only a successful development job with its original unexpired artifact
+  // can be saved again. Resolve the job ID on the server, never from the client.
+  async function failedSubmit(run: string) {
+    const { jobs } = await api<{
+      jobs: Array<{ id: number; run_id: number; name: string; conclusion: string | null }>
+    }>('actions/runs/' + run + '/jobs')
+    if (!jobs.some((j) => String(j.run_id) === run && j.name === 'develop' && j.conclusion === 'success'))
+      return
+    const job = jobs.find(
+      (j) => String(j.run_id) === run && j.name === 'submit' && j.conclusion === 'failure',
+    )
+    if (!job || !Number.isSafeInteger(job.id) || job.id <= 0) return
+    const { artifacts } = await api<{
+      artifacts: Array<{ name: string; expired: boolean }>
+    }>('actions/runs/' + run + '/artifacts')
+    if (artifacts.some((a) => a.name === 'game' && a.expired === false)) return job.id
+  }
   return {
     config,
     list,
+    async retrySave(project) {
+      const { run, request } = project
+      if (config.mode !== 'live' || !run || !project.retrySave || project.status !== 'failed')
+        throw new ApiError(409, '保存を再試行できません。')
+      const info = await readGameRun(api, run, request.task)
+      const job = info?.status === 'completed' && info.conclusion === 'failure' && (await failedSubmit(run))
+      if (!job) throw new ApiError(409, '保存状況が変わりました。制作状況を再確認してください。')
+      await api('actions/jobs/' + job + '/rerun', {})
+    },
     async preview(id, sha) {
       const pr = await pullFor(id)
       if (pr.head.sha !== sha) {
@@ -204,7 +232,7 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
     },
     async check(project) {
       const { id, request, run } = project
-      if (isActive(project.status)) {
+      if (isActive(project.status) || project.status === 'failed') {
         if (!run || !/^\d+$/.test(run)) return { status: 'failed', error: '実行IDが見つかりません。' }
         const info = await readGameRun(api, run, request.task)
         if (!info) return { status: 'queued' }
@@ -223,6 +251,13 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
               : 'coding',
           }
         }
+        if (info.conclusion === 'failure' && (await failedSubmit(run)))
+          return {
+            status: 'failed',
+            retrySave: true,
+            error:
+              '制作と動作確認は完了しました。作成済みのゲームを使ってGitHubへの保存だけをやり直せます。',
+          }
         if (info.conclusion !== 'success')
           return {
             status: 'failed',
@@ -232,6 +267,8 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
       const pr = await pullFor(id, project.pr)
       if (pr.state === 'closed' && !pr.merged_at) return { status: 'closed', pr: pr.number }
       const sha = pr.head.sha
+      if (request.base === sha && (isActive(project.status) || project.status === 'failed'))
+        return { status: 'saving', pr: pr.number }
       let version
       if (project.versions[0]?.sha !== sha) {
         const commit = await api<{
