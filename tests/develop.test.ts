@@ -60,6 +60,41 @@ describe('generation', () => {
     expect((await develop(task, vi.fn())).code).toBe(code + '\n')
     await expect(develop(task, vi.fn())).rejects.toThrow()
   })
+  it('reports only usage counters, including charges for incomplete generations', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+    const usage = {
+      input_tokens: 1500,
+      input_tokens_details: { cached_tokens: 1024 },
+      output_tokens: 820,
+      private_data: 'ignored',
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ ...(await result(sample).json()), usage }))
+        .mockResolvedValueOnce(Response.json({ status: 'incomplete', usage })),
+    )
+    const report = vi.fn()
+    await develop(task, vi.fn(), report)
+    await expect(develop(task, vi.fn(), report)).rejects.toThrow()
+    const counts = { input: 1500, cached: 1024, output: 820 }
+    expect(report.mock.calls).toEqual([[counts], [counts]])
+  })
+  it('does not trust malformed token counts or fail a valid game when usage is unavailable', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
+    const payload = await result(sample).json()
+    const report = vi.fn()
+    for (const usage of [
+      undefined,
+      { input_tokens: 1, input_tokens_details: { cached_tokens: 2 }, output_tokens: 4 },
+      { input_tokens: 'unexpected', input_tokens_details: { cached_tokens: 0 }, output_tokens: 4 },
+    ]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...payload, usage })))
+      expect((await develop(task, vi.fn(), report)).meta.title).toBe(sample.title)
+    }
+    expect(report).not.toHaveBeenCalled()
+  })
   it('rejects incomplete and invalid model output', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-only-secret')
     vi.stubGlobal(
