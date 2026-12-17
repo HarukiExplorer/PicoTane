@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { join, resolve } from 'node:path'
 import { branchFor, gameIdPattern, gamesRepo, randomId, shaPattern } from '../shared/model.ts'
 import type { GameMeta, Listing } from '../shared/model.ts'
-import { metaSchema, validateCode } from '../shared/validation.ts'
+import { metaSchema, serializeMeta, validateCode } from '../shared/validation.ts'
 import { develop } from '../scripts/develop.ts'
 import { launchPlayer, playtest } from '../scripts/playtest.ts'
 import type { BuildRequest, Draft, Progress, RecordData, Source, Store } from './contract.ts'
@@ -139,7 +139,7 @@ export async function localLibrary(folder: string, engine: BuildRequest['engine'
     if (existing !== (task.base ?? '')) throw new ApiError(409, '開発ブランチが更新されました。')
     const blob = (b: string | Buffer) => text(['hash-object', '-w', '--stdin'], b)
     const [meta, code, image] = await Promise.all([
-      blob(JSON.stringify(draft.meta, null, 2) + '\n'),
+      blob(serializeMeta(draft.meta)),
       blob(draft.code),
       blob(cover),
     ])
@@ -184,7 +184,7 @@ export async function localLibrary(folder: string, engine: BuildRequest['engine'
       const browser = await launchPlayer()
       let cover: Buffer
       try {
-        cover = await playtest(browser, draft.code)
+        cover = await playtest(browser, draft.code, draft.meta.audio)
       } finally {
         await browser.close()
       }

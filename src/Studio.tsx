@@ -356,7 +356,7 @@ function Review({
           </p>
           {dialog === 'revise' && config.engine === 'ai' && (
             <p className="muted">
-              修正内容と前の版のコードをAIに送信します。利用料金が発生する場合があります。
+              修正内容と前の版のタイトル、コード、音のデータをAIに送信します。利用料金が発生する場合があります。
             </p>
           )}
           {dialog === 'revise' && <p className="notice">{edit}</p>}

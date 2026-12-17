@@ -13,7 +13,7 @@ const request = requestSchema.parse({
   task: randomId(),
   engine: 'template',
   base: null,
-  idea: '空を跳ぶねこ',
+  idea: 'BGMと効果音のある空を跳ぶねこ',
   author: { name: 'PicoTane', avatar: 0 },
   createdAt: new Date().toISOString(),
 })

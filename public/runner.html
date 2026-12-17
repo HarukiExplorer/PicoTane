@@ -21,22 +21,23 @@
       const ctx = canvas.getContext('2d', { alpha: false });
       const send = self.postMessage.bind(self);
       const input = { keys: {}, pressed: {}, x: 480, y: 270, tap: false, down: false };
-      let score = 0, over = false, won = false, note;
+      let score = 0, over = false, won = false, sounds = [];
       const api = Object.freeze({
         ctx, width: canvas.width, height: canvas.height, input,
         score(value) { if (Number.isFinite(value)) score = Math.max(0, Math.min(99999999, Math.floor(value))); },
         end(win = false) { over = true; won = Boolean(win); },
-        sound(hz = 660, seconds = .09) { note = [Number(hz), Number(seconds)]; }
+        sound(hz = 660, seconds = .09) { if (sounds.length < 4) sounds.push([Number(hz), Number(seconds)]); },
+        sfx(name) { if (sounds.length < 4) sounds.push(typeof name === 'string' && name.length <= 8 ? name : ''); }
       });
       ctx.imageSmoothingEnabled = false;
       const tick = createGame(api);
       if (typeof tick !== 'function') throw new Error('Expected game loop');
       self.onmessage = ({ data }) => {
         Object.assign(input, data.input);
-        note = undefined;
+        sounds = [];
         tick(data.dt);
         const frame = canvas.transferToImageBitmap();
-        send({ frame, score, over, won, note }, [frame]);
+        send({ frame, score, over, won, sounds }, [frame]);
       };
       send({ ready: true });
     }
@@ -145,11 +146,18 @@
           if (!waiting || !(data?.frame instanceof ImageBitmap) || data.frame.width !== 960 || data.frame.height !== 540) return fail();
           screen2d.drawImage(data.frame, 0, 0);
           data.frame.close();
-          if (last !== data.score || data.over === true || data.note) {
+          // Rebuild a small list of scalar events before crossing the frame boundary.
+          const sounds = [];
+          let badCue = false;
+          if (Array.isArray(data.sounds)) for (const item of data.sounds.slice(0, 4)) {
+            if (typeof item === 'string' && /^(action|jump|collect|hit|shoot|bounce)$/.test(item)) sounds.push(item);
+            else if (Array.isArray(item) && Number.isFinite(item[0]) && Number.isFinite(item[1]))
+              sounds.push([Math.min(1800, Math.max(100, item[0])), Math.min(.4, Math.max(.03, item[1]))]);
+            else if (typeof item === 'string') badCue = true;
+          }
+          if (last !== data.score || data.over === true || sounds.length || badCue) {
             const score = Number.isSafeInteger(data.score) && data.score >= 0 && data.score <= 99999999 ? data.score : 0;
-            const note = data.note;
-            const sound = Array.isArray(note) && Number.isFinite(note[0]) && Number.isFinite(note[1]) ? [Math.min(1800, Math.max(100, note[0])), Math.min(.4, Math.max(.03, note[1]))] : null;
-            channel.postMessage({type: 'frame', score, won: data.won === true, over: data.over === true, sound});
+            channel.postMessage({type: 'frame', score, won: data.won === true, over: data.over === true, sounds, badCue});
             last = score;
           }
           waiting = false;

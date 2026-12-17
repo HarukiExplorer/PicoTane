@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { appendFileSync } from 'node:fs'
 import { githubApi } from '../server/github.ts'
-import { metaSchema, validateCode } from '../shared/validation.ts'
+import { metaSchema, serializeMeta, validateCode } from '../shared/validation.ts'
 import { develop } from './develop.ts'
 import { readRequest } from './action-input.ts'
 
@@ -40,5 +40,5 @@ const draft = await develop(
   },
 )
 await mkdir('candidate', { recursive: true })
-await writeFile('candidate/game.json', JSON.stringify(draft.meta, null, 2) + '\n')
+await writeFile('candidate/game.json', serializeMeta(draft.meta))
 await writeFile('candidate/game.js', draft.code)

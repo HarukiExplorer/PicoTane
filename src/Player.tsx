@@ -1,8 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Maximize, Minimize, Pause, Play, RotateCcw, Trophy, Volume2, VolumeX } from 'lucide-react'
+import {
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
+import type { Cue } from '../shared/audio'
 import type { Listing } from '../shared/model'
 import { gameHeader, maxCodeBytes } from '../shared/model'
+import { PlayerAudio } from './audio'
 import { load, persist, recordPlay } from './client'
+
+const cueNames: Record<Cue, string> = {
+  action: '操作',
+  jump: 'ジャンプ',
+  collect: '取得',
+  hit: '衝突',
+  shoot: '発射',
+  bounce: '跳ね返り',
+  win: 'クリア',
+  lose: 'ゲームオーバー',
+}
 
 type State = 'cover' | 'loading' | 'playing' | 'paused' | 'finished' | 'broken'
 export default function Player({ game }: { game: Listing }) {
@@ -18,12 +41,16 @@ export default function Player({ game }: { game: Listing }) {
   const shell = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const port = useRef<MessagePort | null>(null)
-  const audio = useRef<AudioContext | null>(null)
-  const soundOn = useRef(!muted)
+  const [audio] = useState(() => new PlayerAudio())
+  const [levels, setLevels] = useState(() => ({
+    music: load<number>('musicVolume', 55),
+    effects: load<number>('effectsVolume', 90),
+  }))
+  const [showLevels, setShowLevels] = useState(false)
+  const [listening, setListening] = useState(false)
   const loader = useRef<AbortController | null>(null)
   const state = useRef<State>('cover')
   const timer = useRef(0)
-  const lastSound = useRef(0)
 
   const change = useCallback((s: State) => {
     state.current = s
@@ -35,37 +62,39 @@ export default function Player({ game }: { game: Listing }) {
     port.current?.postMessage({ type: 'stop' })
     port.current?.close()
     port.current = null
-  }, [])
+    audio.stop()
+  }, [audio])
   const pause = useCallback(() => {
     const paused = state.current === 'playing'
     if (!paused && state.current !== 'paused') return
     port.current?.postMessage({ type: 'pause', paused })
+    audio.pause(paused)
     change(paused ? 'paused' : 'playing')
     if (!paused) frame.current?.focus()
-  }, [change])
-  function unlock() {
+  }, [audio, change])
+  function arm(silent: boolean) {
     try {
-      if (!audio.current) audio.current = new AudioContext()
-      void audio.current.resume()
+      audio.arm(game.audio, { ...levels, muted: silent })
     } catch {
-      soundOn.current = false
+      // A blocked audio device should never prevent play.
       setMuted(true)
     }
   }
-  function tone(freq: number, seconds: number) {
-    const ac = audio.current
-    if (!ac || !soundOn.current || ac.currentTime - lastSound.current < 0.035) return
-    const osc = ac.createOscillator(),
-      gain = ac.createGain()
-    lastSound.current = ac.currentTime
-    osc.type = 'triangle'
-    osc.frequency.value = freq
-    gain.gain.setValueAtTime(0.085, ac.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + seconds)
-    osc.connect(gain)
-    gain.connect(ac.destination)
-    osc.start()
-    osc.stop(ac.currentTime + seconds)
+  function stopPreview() {
+    audio.stop()
+    setListening(false)
+  }
+  function previewMusic() {
+    if (listening) return stopPreview()
+    arm(false)
+    audio.play()
+    setListening(true)
+  }
+  function adjust(bus: 'music' | 'effects', value: number) {
+    const next = { ...levels, [bus]: value }
+    setLevels(next)
+    persist(bus + 'Volume', value)
+    audio.levels({ ...next, muted })
   }
   const fail = useCallback(() => {
     stop()
@@ -73,7 +102,9 @@ export default function Player({ game }: { game: Listing }) {
   }, [stop, change])
   async function start() {
     stop()
-    if (soundOn.current) unlock()
+    arm(muted)
+    setShowLevels(false)
+    setListening(false)
     change('loading')
     setPoints(0)
     setWon(false)
@@ -114,12 +145,14 @@ export default function Player({ game }: { game: Listing }) {
       if (state.current === 'loading') {
         clearTimeout(timer.current)
         change('playing')
+        audio.play()
         frame.current?.focus({ preventScroll: true })
         recordPlay(game.id)
       }
       setPoints(data.score)
-      if (data.sound && state.current === 'playing') tone(data.sound[0], data.sound[1])
+      if (state.current === 'playing') audio.frame(data.sounds)
       if (data.over) {
+        audio.finish(data.won)
         setWon(data.won)
         setBest((b) => {
           const top = Math.max(b, data.score)
@@ -134,6 +167,10 @@ export default function Player({ game }: { game: Listing }) {
   useEffect(() => {
     function hide() {
       if (document.hidden && state.current === 'playing') pause()
+      if (document.hidden && state.current === 'cover') {
+        audio.stop()
+        setListening(false)
+      }
     }
     function keys(event: KeyboardEvent) {
       if (
@@ -168,13 +205,13 @@ export default function Player({ game }: { game: Listing }) {
       window.removeEventListener('keydown', keys)
       window.removeEventListener('keyup', keys)
     }
-  }, [pause, full])
+  }, [audio, pause, full])
   useEffect(
     () => () => {
       stop()
-      void audio.current?.close()
+      audio.dispose()
     },
-    [stop],
+    [audio, stop],
   )
   async function fullscreen() {
     if (document.fullscreenElement) {
@@ -191,6 +228,8 @@ export default function Player({ game }: { game: Listing }) {
       setFull(true)
     }
   }
+  const buses: ('music' | 'effects')[] = game.audio?.bgm ? ['music', 'effects'] : ['effects']
+  const hasScore = game.audio && (game.audio.bgm || game.audio.sfx.length > 0)
   const running = status === 'playing' || status === 'paused'
   return (
     <div className={'player' + (full ? ' full-player' : '')} ref={shell}>
@@ -270,12 +309,25 @@ export default function Player({ game }: { game: Listing }) {
           </button>
           <button
             className="square"
+            aria-label="音量調整"
+            aria-expanded={showLevels}
+            title={hasScore && status === 'cover' ? '音量調整・試聴' : '音量調整'}
+            onClick={() => {
+              if (showLevels && status === 'cover') stopPreview()
+              setShowLevels((value) => !value)
+            }}
+          >
+            <SlidersHorizontal size={18} />
+          </button>
+          <button
+            className="square"
             aria-label={muted ? '音を出す' : 'ミュート'}
             onClick={() => {
-              if (muted) unlock()
-              soundOn.current = muted
-              persist('muted', !muted)
-              setMuted(!muted)
+              const next = !muted
+              persist('muted', next)
+              setMuted(next)
+              if (state.current !== 'cover') arm(next)
+              else if (next) stopPreview()
             }}
           >
             {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
@@ -289,6 +341,50 @@ export default function Player({ game }: { game: Listing }) {
           </button>
         </div>
       </div>
+      {showLevels && (
+        <div className="mix-panel" role="group" aria-label="音量の設定">
+          {buses.map((bus) => (
+            <label key={bus}>
+              <span>{bus === 'music' ? 'BGM' : '効果音'}</span>
+              <input
+                aria-label={bus === 'music' ? 'BGMの音量' : '効果音の音量'}
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={levels[bus]}
+                onChange={(event) => adjust(bus, Number(event.currentTarget.value))}
+              />
+              <output>{levels[bus]}%</output>
+            </label>
+          ))}
+          {status === 'cover' && game.audio && hasScore && (
+            <div className="auditions">
+              {game.audio.bgm && (
+                <button disabled={muted} onClick={previewMusic} aria-pressed={listening}>
+                  {listening ? <Pause size={14} /> : <Play size={14} />}
+                  {listening ? 'BGMを停止' : 'BGMを試聴'}
+                </button>
+              )}
+              {game.audio.sfx.map(({ name }) => (
+                <button
+                  key={name}
+                  disabled={muted}
+                  aria-label={cueNames[name] + 'の効果音を試聴'}
+                  onClick={() => {
+                    arm(false)
+                    audio.audition(name)
+                  }}
+                >
+                  <Volume2 size={14} />
+                  {cueNames[name]}
+                </button>
+              ))}
+              {muted && <span>ミュート中</span>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

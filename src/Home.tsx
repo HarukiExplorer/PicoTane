@@ -29,7 +29,7 @@ import { ArcadeIcon, Avatar, Empty, Like, Modal, Star } from './ui'
 const examples = [
   '空を飛ぶネコが、雲を跳び移ってコインを集めるゲーム',
   '夜のネオン街をスポーツカーで疾走するレースゲーム',
-  '同じ色のゼリーをつなげて消す、カラフルなパズル',
+  '同じ色のゼリーをつなげて消すパズル。ベルのBGMと弾ける効果音をつけて',
   '宇宙飛行士が隕石を避けながら星を集めるゲーム',
   'うさぎのDJと一緒に音楽を奏でるリズムゲーム',
   '魔法の森を木の葉で飛んで、光る輪をくぐるゲーム',
@@ -120,7 +120,7 @@ function Hero({ config, author, notify }: CommonProps) {
               rows={2}
               maxLength={maxIdea}
               disabled={pending}
-              placeholder="例：夜空を飛ぶネコが、星を集めるゲーム"
+              placeholder="例：夜空を飛ぶネコが星を集めるゲーム。BGMと効果音もつけて"
               value={idea}
               onChange={(e) => change(e.target.value)}
               onKeyDown={(e) => {

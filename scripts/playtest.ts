@@ -3,6 +3,8 @@ import { chromium, type Browser } from '@playwright/test'
 import { validateCode } from '../shared/validation.ts'
 import { maxCoverBytes } from '../shared/model.ts'
 import { installedBrowser } from './browser.ts'
+import type { AudioPlan } from '../shared/audio.ts'
+import { checkAudio } from './audio-check.ts'
 
 export async function launchPlayer() {
   return chromium.launch({
@@ -13,7 +15,8 @@ export async function launchPlayer() {
 }
 
 // Load the same isolated player that ships to browsers. No repository JS runs in Node.
-export async function playtest(browser: Browser, source: string): Promise<Buffer> {
+export async function playtest(browser: Browser, source: string, audio?: AudioPlan): Promise<Buffer> {
+  if (audio) console.log(checkAudio(audio).report)
   const runner = await readFile('public/runner.html', 'utf8')
   const page = await browser.newPage({
     viewport: { width: 960, height: 540 },
@@ -35,15 +38,25 @@ export async function playtest(browser: Browser, source: string): Promise<Buffer
       return route.abort()
     })
     await page.goto('http://player.invalid/')
-    await page.evaluate((code) => {
-      const frame = document.querySelector('iframe')!
-      const { port1, port2 } = new MessageChannel()
-      port1.onmessage = (e) => {
-        if (e.data.type === 'frame') document.body.dataset.started = '1'
-        if (e.data.type === 'error') document.body.dataset.failed = '1'
-      }
-      frame.contentWindow!.postMessage({ type: 'mount', code }, '*', [port2])
-    }, validateCode(source))
+    await page.evaluate(
+      ({ code, cues }) => {
+        const frame = document.querySelector('iframe')!
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = (e) => {
+          if (e.data.type === 'frame') {
+            document.body.dataset.started = '1'
+            if (
+              e.data.badCue ||
+              e.data.sounds.some((event: unknown) => typeof event === 'string' && !cues.includes(event))
+            )
+              document.body.dataset.missingSound = '1'
+          }
+          if (e.data.type === 'error') document.body.dataset.failed = '1'
+        }
+        frame.contentWindow!.postMessage({ type: 'mount', code }, '*', [port2])
+      },
+      { code: validateCode(source), cues: audio?.sfx.map((cue): string => cue.name) ?? [] },
+    )
     await page.waitForFunction(
       () => document.body.dataset.started || document.body.dataset.failed,
       undefined,
@@ -81,6 +94,8 @@ export async function playtest(browser: Browser, source: string): Promise<Buffer
     const second = await grab()
     if (failures.length || (await page.getAttribute('body', 'data-failed')))
       throw new Error('Game failed during input')
+    if (await page.getAttribute('body', 'data-missing-sound'))
+      throw new Error('The game requested a missing or invalid sound effect')
     if (second.colors < 3 || second.webp === start.webp)
       throw new Error('Empty canvas or no visible response')
     const cover = start.colors >= 3 ? start : second
