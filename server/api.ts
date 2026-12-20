@@ -136,6 +136,11 @@ export function createApi(source: Source, store: Store) {
     if (!get && !post) throw new ApiError(405, 'この操作は利用できません。')
     if (get && pathname === '/api/config') return json(source.config)
     if (get && pathname === '/api/catalog') return json(await source.list())
+    if (get && pathname === '/api/previews' && source.config.mode === 'live' && source.previews) {
+      const page = new URL(req.url).searchParams.get('page') ?? '1'
+      if (!/^[1-9]\d{0,3}$/.test(page)) throw new ApiError(400, 'ページ番号が無効です。')
+      return json(await source.previews(Number(page)))
+    }
     const preview = /^\/api\/preview\/([a-f0-9]{24})\/([a-f0-9]{40})$/.exec(pathname)
     if (get && preview) return json(await source.preview(preview[1], preview[2]))
     const file = /^\/api\/files\/([a-z0-9-]{3,48})\/([a-f0-9]{40})\/(game\.js|cover\.webp)$/.exec(pathname)

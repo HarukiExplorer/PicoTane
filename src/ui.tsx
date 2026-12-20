@@ -231,7 +231,8 @@ function Help({ config, close }: { config: SiteConfig; close: () => void }) {
           <div>
             <b>遊んでみて、調整する</b>
             <p>
-              できたゲームは専用ブランチで試遊できます。マイゲームから戻って、変更したいことを追加できます。
+              マイゲームから作品を開いて修正できます。試遊画面で「この版を保存」を選ぶと、試遊室から同じ版を開けます。
+              {config.mode === 'live' && ' GitHubでレビュー中の作品も試遊室に並びます。'}
             </p>
           </div>
         </li>
@@ -318,6 +319,7 @@ export function Header({
   const tabs = [
     ['/', 'ホーム', Home],
     ['/mine', 'マイゲーム', Folder],
+    ['/previews', '試遊室', Gamepad2],
     ['/favorites', 'お気に入り', Heart],
   ] as const
   return (
@@ -328,9 +330,13 @@ export function Header({
             <img width="40" height="40" src="/seed.svg" alt="" />
             PicoTane
           </button>
-          <nav aria-label="メニュー">
+          <nav aria-label="メニュー" className={config.mode === 'read-only' ? '' : 'with-trials'}>
             {tabs.map(([to, label, Icon]) => {
-              const active = to === path || (to === '/mine' && /^\/(preview|projects)\//.test(path))
+              if (to === '/previews' && config.mode === 'read-only') return null
+              const active =
+                to === path ||
+                (to === '/mine' && path.startsWith('/projects/')) ||
+                (to === '/previews' && (path === '/previews/saved' || path.startsWith('/preview/')))
               return (
                 <button key={to} aria-current={active ? 'page' : undefined} onClick={() => nav(to)}>
                   <Icon size={18} strokeWidth={2.1} />

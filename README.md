@@ -79,6 +79,12 @@ npm run dev:github
 
 Each pull request includes a playtest link pinned to a specific commit. Once the code owner approves the game and the required checks pass, merging the pull request into `main` makes the game available in the gallery. See the [GitHub Actions integration guide](docs/github.md) (in Japanese) for details.
 
+### Find and save playtests
+
+Open the [Playtest room](http://127.0.0.1:5174/previews) (`試遊室`) in either GitHub mode. **Under review** (`レビュー中`) shows open, non-draft game pull requests from PicoTane-Games, newest updates first. Select a cover to open that exact commit. You can try a game in another browser without the creator's editing key. The game program loads only after you press Play.
+
+Select **Save this version** (`この版を保存`) on a preview to bookmark its project ID and commit in this browser. Reopen it from **Saved versions** (`保存した版`), even after the creator submits edits. Bookmarks need access to the original repository. Local mode shows only your saved local previews in the room and never lists other people's local projects. Removing a bookmark leaves the game intact. New playtest high scores are separate for each commit and do not affect the public game's score or recently played order.
+
 ## Repositories and review
 
 | Repository                                                         | Contents                                                                                         |
