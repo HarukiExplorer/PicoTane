@@ -10,9 +10,11 @@ import { api, defaultAuthor, go, humanError, load, persist } from './client'
 import { Home, Mine } from './Home'
 import { PlayPage, Work } from './Studio'
 import { Empty, Header } from './ui'
+import Previews from './Previews'
 
 function App() {
   const [config, setConfig] = useState<SiteConfig>({ mode: 'read-only', engine: 'template' })
+  const [configured, setConfigured] = useState(false)
   const [path, setPath] = useState(location.pathname)
   const [query, setQuery] = useState('')
   const [games, setGames] = useState<Listing[] | null>(null)
@@ -44,21 +46,24 @@ function App() {
       .config()
       .then(setConfig)
       .catch(() => notify('制作サーバーと通信できません'))
-    refresh()
+      .finally(() => setConfigured(true))
     const onPath = () => {
       setPath(location.pathname)
       if (location.pathname !== '/' && location.pathname !== '/favorites') setQuery('')
     }
     window.addEventListener('popstate', onPath)
+    return () => window.removeEventListener('popstate', onPath)
+  }, [notify])
+  const needsGallery = path === '/' || path === '/favorites' || path.startsWith('/play/')
+  useEffect(() => {
+    if (!needsGallery) return
+    refresh()
     const show = () => {
       if (!document.hidden) refresh()
     }
     document.addEventListener('visibilitychange', show)
-    return () => {
-      window.removeEventListener('popstate', onPath)
-      document.removeEventListener('visibilitychange', show)
-    }
-  }, [notify, refresh])
+    return () => document.removeEventListener('visibilitychange', show)
+  }, [needsGallery, refresh])
   function search(value: string) {
     if (value && !['/', '/favorites'].includes(path)) go('/')
     setQuery(value)
@@ -86,7 +91,22 @@ function App() {
         error={failure}
       />
     )
-  else if (path === '/mine') page = <Mine config={config} />
+  else if (path === '/previews' || path === '/previews/saved') {
+    const saved = path === '/previews/saved' || config.mode === 'local'
+    page = !configured ? (
+      <main className="loading">読み込み中…</main>
+    ) : config.mode === 'read-only' ? (
+      <main className="wrap">
+        <Empty title="試遊室は制作モードで利用できます">
+          <button className="secondary" onClick={() => go('/')}>
+            ゲーム広場に戻る
+          </button>
+        </Empty>
+      </main>
+    ) : (
+      <Previews key={path} mode={config.mode} notify={notify} saved={saved} />
+    )
+  } else if (path === '/mine') page = <Mine config={config} />
   else if (route === 'projects' && projectPattern.test(id) && !sha)
     page = <Work key={id} id={id} config={config} notify={notify} />
   else if (

@@ -1,5 +1,13 @@
-import { branchFor, gameIdPattern, gamesRepo, gamesRepoId, isActive, shaPattern } from '../shared/model.ts'
-import type { GameMeta, Listing, SiteConfig } from '../shared/model.ts'
+import {
+  branchFor,
+  gameIdPattern,
+  gamesRepo,
+  gamesRepoId,
+  isActive,
+  projectPattern,
+  shaPattern,
+} from '../shared/model.ts'
+import type { GameMeta, Listing, Preview, PreviewPage, SiteConfig } from '../shared/model.ts'
 import { metaSchema } from '../shared/validation.ts'
 import { ApiError } from './contract.ts'
 import type { BuildRequest, Source } from './contract.ts'
@@ -39,7 +47,20 @@ interface Pull {
   head: Ref
   base: Ref
   state: string
+  draft?: boolean
   merged_at: string | null
+}
+function matchesGame(pr: Pull, id: string) {
+  return (
+    projectPattern.test(id) &&
+    Number.isSafeInteger(pr.number) &&
+    pr.number > 0 &&
+    pr.head?.ref === branchFor(id) &&
+    String(pr.head.repo?.id) === gamesRepoId &&
+    pr.base?.ref === 'main' &&
+    String(pr.base.repo?.id) === gamesRepoId &&
+    shaPattern.test(pr.head.sha)
+  )
 }
 interface Run {
   id: number
@@ -118,7 +139,48 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
     if (response.encoding !== 'base64' || response.content.length > 6200)
       throw new Error('Invalid metadata size')
     const raw = Uint8Array.from(atob(response.content.replace(/\s+/g, '')), (c) => c.charCodeAt(0))
+    if (raw.byteLength > 4096) throw new Error('Invalid metadata size')
     return metaSchema.parse(JSON.parse(new TextDecoder().decode(raw)))
+  }
+
+  // Only metadata is immutable. Check PR state, membership and the latest
+  // commit on every visit, even when rendering an already saved preview.
+  const snapshots = new Map<string, Promise<GameMeta>>()
+  async function snapshot(id: string, sha: string, pr: Pull): Promise<Preview> {
+    const key = id + '/' + sha
+    let pending = snapshots.get(key)
+    if (!pending) {
+      if (snapshots.size >= 96) snapshots.delete(snapshots.keys().next().value!)
+      pending = readMeta(id, sha)
+      snapshots.set(key, pending)
+      pending.catch(() => {
+        if (snapshots.get(key) === pending) snapshots.delete(key)
+      })
+    }
+    return { ...listing(id, sha, await pending), pr: pr.number, latest: pr.head.sha }
+  }
+
+  async function previews(page: number): Promise<PreviewPage> {
+    const size = 12
+    const pulls = await api<Pull[]>(
+      'pulls?state=open&base=main&sort=updated&direction=desc&per_page=' + size + '&page=' + page,
+    )
+    const candidates = pulls.flatMap((pr) => {
+      const id = pr.head?.ref?.split('/')[1]
+      return pr.state === 'open' && !pr.merged_at && !pr.draft && id && matchesGame(pr, id)
+        ? [{ id, pr }]
+        : []
+    })
+    const games: Preview[] = []
+    // Bound concurrent GitHub CLI processes. A missing or malformed game
+    // must not hide the independent, valid submissions on the same page.
+    for (let i = 0; i < candidates.length; i += 4) {
+      const results = await Promise.allSettled(
+        candidates.slice(i, i + 4).map(({ id, pr }) => snapshot(id, pr.head.sha, pr)),
+      )
+      for (const result of results) if (result.status === 'fulfilled') games.push(result.value)
+    }
+    return { games, skipped: candidates.length - games.length, more: pulls.length === size }
   }
 
   async function load() {
@@ -172,14 +234,7 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
             'pulls?state=all&base=main&head=' + encodeURIComponent(gamesRepo.split('/')[0] + ':' + head),
           )
         )[0]
-    if (
-      !result ||
-      result.head.ref !== head ||
-      String(result.head.repo?.id) !== gamesRepoId ||
-      result.base.ref !== 'main' ||
-      String(result.base.repo?.id) !== gamesRepoId ||
-      !shaPattern.test(result.head.sha)
-    ) {
+    if (!result || !matchesGame(result, id) || (number !== undefined && result.number !== number)) {
       throw new ApiError(404, 'この作品のプルリクエストが見つかりません。')
     }
     return result
@@ -204,6 +259,7 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
   return {
     config,
     list,
+    previews,
     async retrySave(project) {
       const { run, request } = project
       if (config.mode !== 'live' || !run || !project.retrySave || project.status !== 'failed')
@@ -220,7 +276,7 @@ export function githubLibrary(api: GitRequest, config: SiteConfig): Source {
         if (!history.some((commit) => commit.sha === sha))
           throw new ApiError(404, 'このコミットは試遊対象に含まれていません。')
       }
-      return listing(id, sha, await readMeta(id, sha))
+      return snapshot(id, sha, pr)
     },
     async submit(request) {
       if (request.base) {

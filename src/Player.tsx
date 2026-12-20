@@ -30,13 +30,13 @@ const cueNames: Record<Cue, string> = {
 }
 
 type State = 'cover' | 'loading' | 'playing' | 'paused' | 'finished' | 'broken'
-export default function Player({ game }: { game: Listing }) {
+export default function Player({ game, preview = false }: { game: Listing; preview?: boolean }) {
   const [status, setStatus] = useState<State>('cover')
   const [source, setSource] = useState('')
   const [round, setRound] = useState(0)
   const [points, setPoints] = useState(0)
   const [won, setWon] = useState(false)
-  const record = 'best:' + game.id
+  const record = preview ? 'preview-best:' + game.id + ':' + game.revision : 'best:' + game.id
   const [best, setBest] = useState(() => load(record, 0))
   const [muted, setMuted] = useState(() => load('muted', false))
   const [full, setFull] = useState(false)
@@ -170,7 +170,7 @@ export default function Player({ game }: { game: Listing }) {
         change('playing')
         audio.play()
         frame.current?.focus({ preventScroll: true })
-        recordPlay(game.id)
+        if (!preview) recordPlay(game.id)
       }
       setPoints(data.score)
       if (state.current === 'playing') audio.frame(data.sounds)

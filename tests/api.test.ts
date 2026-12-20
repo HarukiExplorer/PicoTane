@@ -20,6 +20,22 @@ const version = {
   },
 }
 const origin = 'https://app.example'
+
+it('exposes the review list only in GitHub mode, with bounded page input and no editing key', async () => {
+  const result = { games: [], more: false, skipped: 0 }
+  const { request, source } = setup(true)
+  source.previews = vi.fn(async () => result)
+  expect(await (await request('previews', undefined, '')).json()).toEqual(result)
+  expect(source.previews).toHaveBeenCalledWith(1)
+  for (const page of ['0', '-1', 'x', '3.4', '10000', '1%26ref%3Dtest']) {
+    expect((await request('previews?page=' + page)).status).toBe(400)
+  }
+  for (const mode of ['read-only', 'local'] as const) {
+    source.config.mode = mode
+    expect((await request('previews')).status).toBe(404)
+  }
+  expect(source.previews).toHaveBeenCalledTimes(1)
+})
 function setup(live = false) {
   const jobs = new Map<string, RecordData>()
   const source: Source = {

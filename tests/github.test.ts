@@ -63,6 +63,56 @@ const mock = (fn: (key: string) => unknown) => {
   return { api, source: githubLibrary(api as GitRequest, { mode: 'live', engine: 'template' }) }
 }
 describe('GitHub bridge', () => {
+  it('lists only same-repository game PRs, skips malformed metadata and rechecks membership on every visit', async () => {
+    const other = randomId()
+    const latest = { ...pr, head: { ...pr.head } }
+    const unreadable = { ...pr, number: 8, head: { ...pr.head, ref: branchFor(other) } }
+    let bad = true
+    const { api, source } = mock((key) => {
+      if (key.startsWith('pulls?state=open'))
+        return [
+          latest,
+          unreadable,
+          { ...pr, draft: true },
+          { ...pr, state: 'closed' },
+          { ...pr, merged_at: task.createdAt },
+          { ...pr, head: { ...pr.head, ref: 'codex/tasks' } },
+          { ...pr, head: { ...pr.head, ref: branch + '/extra' } },
+          { ...pr, head: { ...pr.head, repo: { id: 1 } } },
+          { ...pr, head: { ...pr.head, sha: 'bad' } },
+          { ...pr, base: { ...pr.base, ref: 'staging' } },
+          { ...pr, base: { ...pr.base, repo: null } },
+          { ...pr, number: 0 },
+        ]
+      if (key.startsWith('pulls?state=all')) return [latest]
+      if (key.startsWith('pulls/7/commits')) return []
+      if (key.startsWith('contents/games/' + other) && bad)
+        return {
+          encoding: 'base64',
+          content: Buffer.from(JSON.stringify(meta).padEnd(4097)).toString('base64'),
+        }
+      if (key.startsWith('contents/games/')) return response
+      throw Error(key)
+    })
+    const result = await source.previews!(2)
+    expect(result).toMatchObject({
+      more: true,
+      skipped: 1,
+      games: [{ id: task.id, revision: head, latest: head, pr: 7, title: meta.title }],
+    })
+    expect(api).toHaveBeenCalledWith(
+      'pulls?state=open&base=main&sort=updated&direction=desc&per_page=12&page=2',
+    )
+    expect(api).toHaveBeenCalledTimes(3)
+    bad = false
+    const retried = await source.previews!(2)
+    expect(retried.skipped).toBe(0)
+    expect(retried.games.map((g) => g.id)).toEqual([task.id, other])
+    expect(api).toHaveBeenCalledTimes(5)
+    latest.head.sha = revision
+    await expect(source.preview(task.id, head)).rejects.toThrow('試遊対象')
+    expect((await source.previews!(2)).games[0].revision).toBe(revision)
+  })
   it('dispatches only the trusted workflow on main, without browser credentials', async () => {
     const { api, source } = mock(() => ({ workflow_run_id: 88 }))
     expect(await source.submit(task)).toBe('88')

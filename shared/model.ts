@@ -42,6 +42,15 @@ export interface Listing extends GameMeta {
   source: string
   revision: string
 }
+export interface Preview extends Listing {
+  pr?: number
+  latest?: string
+}
+export interface PreviewPage {
+  games: Preview[]
+  skipped: number
+  more: boolean
+}
 
 export const activeSteps = ['queued', 'coding', 'testing', 'saving'] as const
 export type ActiveStep = (typeof activeSteps)[number]

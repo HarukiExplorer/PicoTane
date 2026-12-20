@@ -1,5 +1,5 @@
-import { randomId } from '../shared/model'
-import type { Author, Listing, Project, SiteConfig } from '../shared/model'
+import { projectPattern, randomId, shaPattern } from '../shared/model'
+import type { Author, Listing, Preview, PreviewPage, Project, SiteConfig } from '../shared/model'
 
 export function load<T>(key: string, fallback: T): T {
   try {
@@ -45,7 +45,8 @@ async function request<T>(url: string, payload?: unknown): Promise<T> {
 export const api = {
   config: () => request<SiteConfig>('config'),
   catalog: () => request<Listing[]>('catalog'),
-  preview: (id: string, sha: string) => request<Listing>('preview/' + id + '/' + sha),
+  preview: (id: string, sha: string) => request<Preview>('preview/' + id + '/' + sha),
+  previews: (page: number) => request<PreviewPage>('previews?page=' + page),
   project: (id: string) => request<Project>('projects/' + id),
   create: (id: string, idea: string, author: Author) => request<Project>('projects', { id, idea, author }),
   revise: (id: string, idea: string, base: string | null) =>
@@ -60,9 +61,9 @@ export function humanError(e: unknown) {
   if (e instanceof Error && e.name === 'Error') return e.message
   return '通信に失敗しました。少し待ってからもう一度お試しください。'
 }
-export function go(to: string, replace = false) {
-  if (replace) history.replaceState(null, '', to)
-  else history.pushState(null, '', to)
+export function go(to: string, replace = false, state: { from: string } | null = null) {
+  if (replace) history.replaceState(state, '', to)
+  else history.pushState(state, '', to)
   window.dispatchEvent(new PopStateEvent('popstate'))
   window.scrollTo(0, 0)
 }
@@ -77,6 +78,26 @@ export function recordPlay(id: string) {
   const history = load<Record<string, number>>('played', {})
   history[id] = Date.now()
   persist('played', history)
+}
+
+export type Pin = { id: string; sha: string }
+export function pins(mode: SiteConfig['mode']): Pin[] {
+  const entries = load<Pin[]>('pins-' + mode, [])
+  return Array.isArray(entries)
+    ? entries.filter(
+        (p) =>
+          p &&
+          typeof p.id === 'string' &&
+          typeof p.sha === 'string' &&
+          projectPattern.test(p.id) &&
+          shaPattern.test(p.sha),
+      )
+    : []
+}
+export function setPin(mode: SiteConfig['mode'], pin: Pin, enabled: boolean) {
+  const next = pins(mode).filter(({ id, sha }) => id !== pin.id || sha !== pin.sha)
+  if (enabled) next.unshift(pin)
+  return persist('pins-' + mode, next)
 }
 
 export type Notify = (message: string) => void

@@ -1,4 +1,13 @@
-import type { Author, GameMeta, Listing, Project, SiteConfig, Version } from '../shared/model.ts'
+import type {
+  Author,
+  GameMeta,
+  Listing,
+  Preview,
+  PreviewPage,
+  Project,
+  SiteConfig,
+  Version,
+} from '../shared/model.ts'
 import { z } from 'zod'
 import { projectPattern, shaPattern } from '../shared/model.ts'
 import { authorSchema, ideaSchema } from '../shared/validation.ts'
@@ -38,7 +47,8 @@ export interface Store {
 export interface Source {
   config: SiteConfig
   list(): Promise<Listing[]>
-  preview(id: string, sha: string): Promise<Listing>
+  preview(id: string, sha: string): Promise<Preview>
+  previews?(page: number): Promise<PreviewPage>
   submit(task: BuildRequest): Promise<string>
   check(project: RecordData): Promise<Progress>
   retrySave?(project: RecordData): Promise<void>

@@ -24,12 +24,13 @@ import {
   previewPath,
   shaPattern,
 } from '../shared/model'
-import type { Listing, Project, SiteConfig } from '../shared/model'
+import type { Listing, Preview, Project, SiteConfig } from '../shared/model'
 import { api, go, humanError } from './client'
 import type { CommonProps, Notify } from './client'
 import { statusText } from './Home'
 import { Avatar, Back, Empty, Like, Modal } from './ui'
 import Player from './Player'
+import { PinButton, PullLink } from './Previews'
 
 const repoUrl = 'https://github.com/' + gamesRepo
 
@@ -387,7 +388,7 @@ export function PlayPage({
   refresh,
   catalogError,
 }: PlayProps) {
-  const [preview, setPreview] = useState<Listing | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
   const [error, fail] = useState('')
   const [share, setShare] = useState('')
   const { project, update } = useProject(sha ? id : undefined, config.mode === 'live')
@@ -408,6 +409,10 @@ export function PlayPage({
       off = true
     }
   }, [id, sha])
+  const from =
+    sha && (history.state?.from === '/previews' || history.state?.from === '/previews/saved')
+      ? history.state.from
+      : undefined
   const game = sha ? preview : games?.find((g) => g.id === id)
   async function copy() {
     try {
@@ -441,8 +446,8 @@ export function PlayPage({
     <main className="wrap page">
       <div className="page-back">
         <Back
-          to={project?.owner ? '/mine' : '/'}
-          label={project?.owner ? 'マイゲームに戻る' : 'ゲーム広場に戻る'}
+          to={from ?? (project?.owner ? '/mine' : '/')}
+          label={from ? '試遊室に戻る' : project?.owner ? 'マイゲームに戻る' : 'ゲーム広場に戻る'}
         />
         {sha && (
           <span className="preview-label">
@@ -452,7 +457,7 @@ export function PlayPage({
         )}
       </div>
       <div className="play-layout">
-        <Player game={game} />
+        <Player game={game} preview={!!sha} />
         <aside className="game-detail">
           <span className="genre-label">{genres[game.genre]}</span>
           <h1>{game.title}</h1>
@@ -471,6 +476,9 @@ export function PlayPage({
               <Link2 size={17} />
               {sha ? '試遊リンクをコピー' : 'リンクをコピー'}
             </button>
+            {sha && config.mode !== 'read-only' && (
+              <PinButton key={config.mode} mode={config.mode} pin={{ id, sha }} notify={notify} />
+            )}
             {!sha && <Like on={likes.includes(id)} toggle={() => toggleLike(id)} />}
           </div>
           {share && (
@@ -498,7 +506,16 @@ export function PlayPage({
         />
       )}
       {sha && !project && (
-        <p className="fine-print">コミットを指定した試遊版です。編集は制作したブラウザから行えます。</p>
+        <div className="actions preview-links">
+          <p className="fine-print">コミットを指定した試遊版です。編集は制作したブラウザから行えます。</p>
+          {preview?.pr && <PullLink number={preview.pr} />}
+          {preview?.latest && preview.latest !== sha && (
+            <button className="text-link" onClick={() => go(previewPath(id, preview.latest!))}>
+              最新版を開く
+              <ArrowUpRight size={15} />
+            </button>
+          )}
+        </div>
       )}
     </main>
   )
