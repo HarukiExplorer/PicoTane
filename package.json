@@ -34,18 +34,18 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261214.1",
+    "@cloudflare/workers-types": "^5.20261216.1",
     "@fontsource-variable/noto-sans-jp": "^5.2.0",
     "@fontsource-variable/space-grotesk": "^5.2.0",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",
     "prettier": "^3.6.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
-    "wrangler": "^4.174.0"
+    "wrangler": "^4.176.0"
   }
 }
